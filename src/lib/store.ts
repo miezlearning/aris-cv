@@ -562,9 +562,20 @@ export const useCvStore = create<AppState>()(
         });
       },
       restorePreTranslationBackup: () => {
-        const backup = getState().preTranslationBackup;
+        const state = getState();
+        const backup = state.preTranslationBackup;
         if (!backup) return;
-        commitResumeChange("Kembalikan teks asli terjemahan", () => backup.profile, {
+        const mergedBackup: ResumeProfile = {
+          ...backup.profile,
+          contact: {
+            ...backup.profile.contact,
+            photoDataUrl: state.resumeProfile.contact.photoDataUrl || backup.profile.contact.photoDataUrl || "",
+            showPhoto: state.resumeProfile.contact.photoDataUrl
+              ? Boolean(state.resumeProfile.contact.showPhoto)
+              : Boolean(backup.profile.contact.showPhoto && backup.profile.contact.photoDataUrl)
+          }
+        };
+        commitResumeChange("Kembalikan teks asli terjemahan", () => mergedBackup, {
           showToast: true,
           extraPatch: {
             preTranslationBackup: null,

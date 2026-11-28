@@ -436,6 +436,13 @@ const SECTION_ORDER: Record<ResumeProfile["experienceLevel"], SectionKey[]> = {
   ]
 };
 
+export const templateSupportsPhoto = (template: CvTemplate): boolean => template === "modern_corporate";
+
+export const getRecommendedMaxPages = (
+  template: CvTemplate,
+  experienceLevel: ResumeProfile["experienceLevel"] = "fresh_graduate"
+): number => (template === "modern_corporate" ? 2 : experienceLevel === "experienced" ? 2 : 1);
+
 export type ResumeBuildOptions = {
   template?: CvTemplate;
   translateContent?: boolean;
@@ -533,29 +540,30 @@ export const buildResumeDocument = (
     if (sec) sections.push(sec);
   }
 
-  const name = (effectiveResume.contact?.fullName || "").trim();
-  const headline = (effectiveResume.contact?.headline || "").trim();
+  const liveContact = resume.contact;
+  const name = (liveContact?.fullName || "").trim();
+  const headline = (effectiveResume.contact?.headline || liveContact?.headline || "").trim();
 
-  const cleanLinkedin = (effectiveResume.contact?.linkedinUrl || "")
+  const cleanLinkedin = (liveContact?.linkedinUrl || "")
     .trim()
     .replace(/^https?:\/\//i, "")
     .replace(/^www\./i, "");
-  const cleanPortfolio = (effectiveResume.contact?.portfolioUrl || "")
+  const cleanPortfolio = (liveContact?.portfolioUrl || "")
     .trim()
     .replace(/^https?:\/\//i, "")
     .replace(/^www\./i, "");
 
   const contact = compact([
-    (effectiveResume.contact?.location || "").trim(),
-    (effectiveResume.contact?.email || "").trim(),
-    (effectiveResume.contact?.phone || "").trim(),
+    (liveContact?.location || "").trim(),
+    (liveContact?.email || "").trim(),
+    (liveContact?.phone || "").trim(),
     cleanLinkedin,
     cleanPortfolio
   ]).join(" | ");
 
   const photoDataUrl =
-    effectiveResume.contact?.showPhoto && effectiveResume.contact?.photoDataUrl
-      ? effectiveResume.contact.photoDataUrl
+    templateSupportsPhoto(template) && liveContact?.showPhoto && liveContact?.photoDataUrl
+      ? liveContact.photoDataUrl
       : "";
 
   return {

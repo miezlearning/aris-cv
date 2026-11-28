@@ -87,9 +87,19 @@ export const resolveEffectiveResumeState = (params: {
     isExplicitLanguageOverride &&
     (sourceProseLang !== activeLang || Boolean(translatedOverride) || activeLang !== sourceLang);
 
-  const effectiveResume = shouldTranslateContent
+  const rawEffective = shouldTranslateContent
     ? translatedOverride ?? translateProfileDeterministic(resumeProfile, activeLang)
     : resumeProfile;
+  const effectiveResume: ResumeProfile =
+    rawEffective === resumeProfile
+      ? resumeProfile
+      : {
+          ...rawEffective,
+          contact: {
+            ...resumeProfile.contact,
+            headline: rawEffective.contact?.headline ?? resumeProfile.contact.headline
+          }
+        };
 
   const effectiveProseLang = detectResumeProseLanguage(effectiveResume);
   const isTranslatedView =
