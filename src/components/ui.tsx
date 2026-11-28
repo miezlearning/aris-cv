@@ -34,7 +34,8 @@ export const SectionCard = ({
   actions,
   emphasis = "default",
   icon,
-  accent
+  accent,
+  overflowVisible = false
 }: {
   title: string;
   description?: string;
@@ -43,16 +44,17 @@ export const SectionCard = ({
   emphasis?: "default" | "focal";
   icon?: ReactNode;
   accent?: CardAccent;
+  overflowVisible?: boolean;
 }) => (
   <section
-    className={`min-w-0 w-full overflow-hidden ${
+    className={`min-w-0 w-full ${overflowVisible ? "overflow-visible" : "overflow-hidden"} ${
       emphasis === "focal" ? "doodle-card bg-[#FFFDF8]" : "surface-card"
     }`}
   >
     <div
       className={`px-5 py-4 sm:px-6 sm:py-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between border-b border-[#D9CEBC] ${
-        accent ? accentHeaderTint[accent] : ""
-      }`}
+        overflowVisible ? "rounded-t-[15px]" : ""
+      } ${accent ? accentHeaderTint[accent] : ""}`}
     >
       <div className="min-w-0 flex items-start gap-3">
         {icon ? (

@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowCounterClockwise,
   ArrowsClockwise,
   ArrowsInLineVertical,
   ArrowsSplit,
   Briefcase,
+  CaretDown,
   Check,
   CheckCircle,
   Copy,
@@ -38,7 +39,8 @@ import { useLiveAts } from "@/lib/live-ats";
 import { resolveActiveAiConfig } from "@/lib/local-ai/engine";
 import {
   buildResumeDocument,
-  estimateA4Pages
+  estimateA4Pages,
+  getRecommendedMaxPages
 } from "@/lib/resume-document";
 import { useCvStore } from "@/lib/store";
 import type { CvLanguage, CvTemplate } from "@/types/resume";
@@ -74,11 +76,95 @@ const TEMPLATE_OPTIONS: Array<{
   {
     value: "modern_corporate",
     label: "ATS Korporat",
-    badge: "Pas Foto",
-    hint: "Aksen biru korporat rata kiri dengan dukungan pas foto.",
+    badge: "Foto · Multi-Hal.",
+    hint: "Aksen biru rata kiri, mendukung pas foto 3:4 dan bebas lebih dari 1 halaman.",
     icon: <Briefcase size={17} weight="duotone" aria-hidden="true" />
   }
 ];
+
+type ExportFormat = "pdf" | "docx" | "png" | "jpeg" | "txt";
+
+const EXPORT_FORMAT_GROUPS: Array<{
+  group: string;
+  items: Array<{
+    value: ExportFormat;
+    shortBadge: string;
+    label: string;
+    tag: string;
+    ext: string;
+    description: string;
+    tintClass: string;
+    icon: ReactNode;
+  }>;
+}> = [
+  {
+    group: "Dokumen Lamaran",
+    items: [
+      {
+        value: "pdf",
+        shortBadge: "PDF",
+        label: "Dokumen PDF (A4)",
+        tag: "Siap Kirim",
+        ext: "pdf",
+        description: "Tata letak 1 kolom linear dan teks dapat diseleksi mesin ATS.",
+        tintClass: "bg-[#FFE3D8] text-[#7B1F14]",
+        icon: <FilePdf size={16} weight="duotone" aria-hidden="true" />
+      },
+      {
+        value: "docx",
+        shortBadge: "DOCX",
+        label: "Dokumen Word (DOCX)",
+        tag: "Bisa Diedit",
+        ext: "docx",
+        description: "Mudah disesuaikan ulang di Microsoft Word atau Google Docs.",
+        tintClass: "bg-[#D6F3FA] text-[#124959]",
+        icon: <FileDoc size={16} weight="duotone" aria-hidden="true" />
+      }
+    ]
+  },
+  {
+    group: "Gambar Cepat (Chat / WA)",
+    items: [
+      {
+        value: "png",
+        shortBadge: "PNG",
+        label: "Gambar PNG (HD)",
+        tag: "Paling Tajam",
+        ext: "png",
+        description: "Resolusi tinggi dan tajam untuk dikirim lewat WhatsApp atau Telegram.",
+        tintClass: "bg-[#DFF5DA] text-[#144C32]",
+        icon: <ImageIcon size={16} weight="duotone" aria-hidden="true" />
+      },
+      {
+        value: "jpeg",
+        shortBadge: "JPG",
+        label: "Gambar JPG (HD)",
+        tag: "Ukuran Ringan",
+        ext: "jpg",
+        description: "Ukuran file lebih ringkas untuk pratinjau cepat atau chat.",
+        tintClass: "bg-[#DFF5DA] text-[#144C32]",
+        icon: <ImageIcon size={16} weight="duotone" aria-hidden="true" />
+      }
+    ]
+  },
+  {
+    group: "Cadangan Teks",
+    items: [
+      {
+        value: "txt",
+        shortBadge: "TXT",
+        label: "Teks Polos (TXT)",
+        tag: "Salin Form",
+        ext: "txt",
+        description: "Praktis untuk disalin ke formulir rekrutmen online.",
+        tintClass: "bg-[#FFF0A8] text-[#4A3A2E]",
+        icon: <FileTxt size={16} weight="duotone" aria-hidden="true" />
+      }
+    ]
+  }
+];
+
+const ALL_EXPORT_FORMATS = EXPORT_FORMAT_GROUPS.flatMap((g) => g.items);
 
 const LANGUAGE_OPTIONS: Array<{ value: CvLanguage; label: string; hint: string }> = [
   {
@@ -114,6 +200,7 @@ export const ExportPanel = () => {
   const restorePreTranslationBackup = useCvStore((state) => state.restorePreTranslationBackup);
   const applyCondensedProfile = useCvStore((state) => state.applyCondensedProfile);
   const setShowPhoto = useCvStore((state) => state.setShowPhoto);
+  const setActiveMasterTab = useCvStore((state) => state.setActiveMasterTab);
   const translationStatus = useCvStore((state) => state.translationStatus);
   const setTranslationRuntime = useCvStore((state) => state.setTranslationRuntime);
 
@@ -130,10 +217,33 @@ export const ExportPanel = () => {
 
   const [message, setMessage] = useState("");
   const [translateProgress, setTranslateProgress] = useState("");
-  const [busy, setBusy] = useState<"pdf" | "docx" | "txt" | "png" | "jpeg" | "translate" | "condense" | "">("");
+  const [busy, setBusy] = useState<ExportFormat | "translate" | "condense" | "">("");
+  const [selectedFormat, setSelectedFormat] = useState<ExportFormat>("pdf");
+  const [formatMenuOpen, setFormatMenuOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [atsPreviewOpen, setAtsPreviewOpen] = useState(false);
   const [copiedPlainText, setCopiedPlainText] = useState(false);
+  const dropdownRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!formatMenuOpen) return;
+    const handleOutside = (event: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+        setFormatMenuOpen(false);
+      }
+    };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setFormatMenuOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", handleOutside);
+    window.addEventListener("keydown", handleEscape);
+    return () => {
+      window.removeEventListener("mousedown", handleOutside);
+      window.removeEventListener("keydown", handleEscape);
+    };
+  }, [formatMenuOpen]);
 
   const activeLocalConfig = resolveActiveAiConfig({
     aiEnabled,
@@ -253,7 +363,16 @@ export const ExportPanel = () => {
   };
 
   const condenseTarget: 1 | 2 =
-    resume.experienceLevel === "experienced" && pageInfo.estimatedPages > 2 ? 2 : 1;
+    cvTemplate === "modern_corporate"
+      ? 2
+      : resume.experienceLevel === "experienced" && pageInfo.estimatedPages > 2
+      ? 2
+      : 1;
+  const recommendedMaxPages = getRecommendedMaxPages(cvTemplate, resume.experienceLevel);
+  const isCorporate = cvTemplate === "modern_corporate";
+  const showCondenseBtn = !document.isEmpty && pageInfo.estimatedPages > recommendedMaxPages;
+  const selectedMeta =
+    ALL_EXPORT_FORMATS.find((item) => item.value === selectedFormat) ?? ALL_EXPORT_FORMATS[0];
 
   const handleCondenseFromExport = async () => {
     if (document.isEmpty || busy) return;
@@ -292,6 +411,7 @@ export const ExportPanel = () => {
 
   return (
     <SectionCard
+      overflowVisible
       title="Unduh CV"
       description="Pilih gaya tata letak, bahasa, lalu unduh berkas langsung di perangkatmu."
       accent="clay"
@@ -389,8 +509,8 @@ export const ExportPanel = () => {
             </div>
           </div>
 
-          {/* Kontrol Pas Foto Cepat (jika pengguna sudah mengunggah foto di Langkah 1) */}
-          {resume.contact.photoDataUrl ? (
+          {/* Kontrol Pas Foto (khusus gaya ATS Korporat) */}
+          {isCorporate && resume.contact.photoDataUrl ? (
             <div className="rounded-xl border border-[#D9CEBC] bg-[#FAF5E8] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
               <label className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#251813] cursor-pointer min-h-[44px]">
                 <input
@@ -403,10 +523,37 @@ export const ExportPanel = () => {
               </label>
               <Link
                 href="/master-cv"
+                onClick={() => setActiveMasterTab("contact")}
                 className="text-xs font-bold text-[#1F6B57] hover:underline shrink-0"
               >
                 Ganti foto
               </Link>
+            </div>
+          ) : isCorporate ? (
+            <div className="rounded-xl border border-dashed border-[#C2B49E] bg-[#FAF5E8]/60 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-[#4E3E36]">
+                Gaya ATS Korporat mendukung pas foto 3:4 di kanan atas.
+              </span>
+              <Link
+                href="/master-cv"
+                onClick={() => setActiveMasterTab("contact")}
+                className="inline-flex min-h-[36px] items-center rounded-lg border border-[#C2B49E] bg-white px-3 text-xs font-bold text-[#1F6B57] hover:bg-[#FFF8DF] transition-colors shrink-0"
+              >
+                Unggah Pas Foto
+              </Link>
+            </div>
+          ) : resume.contact.photoDataUrl ? (
+            <div className="rounded-xl border border-[#DFC25A] bg-[#FFF8DF] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#4A3A2E]">
+              <span className="font-semibold leading-snug">
+                Pas foto tersimpan hanya tampil pada gaya ATS Korporat.
+              </span>
+              <button
+                type="button"
+                onClick={() => setCvTemplate("modern_corporate")}
+                className="min-h-[40px] rounded-lg border border-[#251813]/40 bg-white px-3 text-xs font-bold text-[#251813] hover:bg-[#FFF0A8] transition-colors cursor-pointer shrink-0"
+              >
+                Pakai ATS Korporat
+              </button>
             </div>
           ) : null}
 
@@ -530,56 +677,6 @@ export const ExportPanel = () => {
         {/* Status Bar Ringkas Asisten AI untuk Terjemahan */}
         <LocalAiControlPanel mode="bar" contextLabel="Terjemahan 2 Arah" />
 
-        {/* Peringatan jika CV masih kosong */}
-        {document.isEmpty ? (
-          <div className="rounded-xl border border-[#E9A590] bg-[#FFE3D8] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <p className="text-sm font-bold text-[#7B1F14]">Data CV masih kosong</p>
-              <p className="text-xs text-[#7B1F14] mt-0.5">
-                Isi nama dan minimal satu bagian CV di Langkah 1.
-              </p>
-            </div>
-            <Link
-              href="/master-cv"
-              className="btn doodle-btn shrink-0 bg-[#1F6B57] text-white border-2 border-[#251813] hover:bg-[#154538] px-4 py-2 text-xs sm:text-sm font-bold"
-            >
-              Isi Data CV
-            </Link>
-          </div>
-        ) : (
-          <div className="rounded-xl border border-[#9FD499] bg-[#DFF5DA] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="flex items-start gap-2.5 min-w-0">
-              <SealCheck size={20} weight="duotone" className="text-[#144C32] shrink-0 mt-0.5" aria-hidden="true" />
-              <div className="min-w-0">
-                <p className="text-xs sm:text-sm font-bold text-[#144C32]">
-                  Siap diunduh (~{pageInfo.estimatedPages} hal. A4 · {pageInfo.fillPercent}% dari 1 hal. &middot; {activeTemplateMeta.label})
-                </p>
-                <p className="text-xs text-[#144C32]/90 mt-0.5 break-all">
-                  Nama berkas: <span className="font-mono font-bold">{atsBaseFileName}.pdf</span>
-                </p>
-              </div>
-            </div>
-            {pageInfo.estimatedPages > 1 ? (
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  disabled={Boolean(busy)}
-                  onClick={handleCondenseFromExport}
-                  className="min-h-[44px] text-xs gap-1.5"
-                >
-                  <ArrowsInLineVertical size={15} weight="bold" aria-hidden="true" />
-                  <span>
-                    {busy === "condense"
-                      ? translateProgress || "Meringkas CV..."
-                      : `Ringkas AI agar Muat ${condenseTarget} Hal.`}
-                  </span>
-                </Button>
-              </div>
-            ) : null}
-          </div>
-        )}
-
         {/* Guardrail Pemeriksaan Sebelum Unduh (muncul hanya jika ada temuan nyata) */}
         {preExportWarnings.length > 0 ? (
           <div
@@ -625,132 +722,194 @@ export const ExportPanel = () => {
           </div>
         ) : null}
 
-        {/* Export Formats Grid */}
-        <div className="grid gap-4 sm:grid-cols-2">
-          {/* PDF Format Card */}
-          <div className="rounded-xl border border-[#D9CEBC] bg-white p-5 flex flex-col justify-between hover:border-[#251813]/40 transition-colors">
+        {/* Unduh Berkas CV (Dropdown Format + Tombol Utama) */}
+        {document.isEmpty ? (
+          <div className="rounded-xl border border-[#E9A590] bg-[#FFE3D8] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <div className="flex items-center justify-between gap-2 mb-3">
-                <span className="inline-flex h-11 min-w-[3.75rem] items-center justify-center gap-1 rounded-xl bg-[#FFE3D8] px-2.5 text-[#7B1F14] font-black text-xs border-2 border-[#251813]">
-                  <FilePdf size={16} weight="duotone" aria-hidden="true" />
-                  <span>PDF</span>
-                </span>
-                <span className="text-xs font-bold text-[#144C32]">Siap Kirim</span>
-              </div>
-              <h3 className="font-bold text-base text-[#251813]">Dokumen PDF (A4)</h3>
-              <p className="mt-1.5 text-xs sm:text-[13px] text-[#4E3E36] leading-relaxed">
-                Tata letak rapi 1 kolom dan teks dapat diseleksi.
+              <p className="text-sm font-bold text-[#7B1F14]">Data CV masih kosong</p>
+              <p className="text-xs text-[#7B1F14] mt-0.5">
+                Isi nama dan minimal satu bagian CV di Langkah 1.
               </p>
             </div>
-            <div className="mt-5 pt-3 border-t border-[#D9CEBC]">
-              <Button
-                type="button"
-                className="w-full justify-center gap-1.5"
-                disabled={Boolean(busy) || document.isEmpty}
-                onClick={() => runExport("pdf")}
-              >
-                <DownloadSimple size={16} weight="bold" aria-hidden="true" />
-                <span>{busy === "pdf" ? "Memproses PDF..." : "Unduh PDF"}</span>
-              </Button>
-            </div>
+            <Link
+              href="/master-cv"
+              className="btn doodle-btn shrink-0 bg-[#1F6B57] text-white border-2 border-[#251813] hover:bg-[#154538] px-4 py-2 text-xs sm:text-sm font-bold"
+            >
+              Isi Data CV
+            </Link>
           </div>
+        ) : (
+          <div className="rounded-2xl border-2 border-[#251813] bg-white p-4 sm:p-5 shadow-[3px_4px_0_rgba(37,24,19,0.12)] grid gap-4">
+            {/* Status Kesiapan Dokumen */}
+            <div className="rounded-xl border border-[#9FD499] bg-[#DFF5DA] px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <SealCheck size={19} weight="duotone" className="text-[#144C32] shrink-0 mt-0.5" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className="text-xs sm:text-sm font-bold text-[#144C32]">
+                    Siap diunduh (~{pageInfo.estimatedPages} hal. A4 &middot;{" "}
+                    {isCorporate ? "Multi-halaman didukung" : `${pageInfo.fillPercent}% dari 1 hal.`} &middot;{" "}
+                    {activeTemplateMeta.label})
+                  </p>
+                </div>
+              </div>
+              {showCondenseBtn ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={Boolean(busy)}
+                  onClick={handleCondenseFromExport}
+                  className="min-h-[40px] text-xs gap-1.5 shrink-0"
+                >
+                  <ArrowsInLineVertical size={15} weight="bold" aria-hidden="true" />
+                  <span>
+                    {busy === "condense"
+                      ? translateProgress || "Meringkas CV..."
+                      : `Ringkas AI agar Muat ${condenseTarget} Hal.`}
+                  </span>
+                </Button>
+              ) : null}
+            </div>
 
-          {/* Image Format Card (PNG / JPG) */}
-          <div className="rounded-xl border border-[#D9CEBC] bg-white p-5 flex flex-col justify-between hover:border-[#251813]/40 transition-colors">
-            <div>
-              <div className="flex items-center justify-between gap-2 mb-3">
-                <span className="inline-flex h-11 min-w-[4.75rem] items-center justify-center gap-1 rounded-xl bg-[#DFF5DA] px-2.5 text-[#144C32] font-black text-xs border-2 border-[#251813]">
-                  <ImageIcon size={16} weight="duotone" aria-hidden="true" />
-                  <span>PNG / JPG</span>
+            {/* Pemilih Format Dropdown + Tombol Unduh Utama */}
+            <div className="grid gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#59483F]">
+                  Pilih Format Berkas
+                </p>
+                <span className="text-[11px] font-semibold text-[#59483F]">
+                  {selectedMeta.tag}
                 </span>
-                <span className="text-xs font-bold text-[#144C32]">Kirim via Chat</span>
               </div>
-              <h3 className="font-bold text-base text-[#251813]">Gambar CV (HD)</h3>
-              <p className="mt-1.5 text-xs sm:text-[13px] text-[#4E3E36] leading-relaxed">
-                Praktis dikirim langsung lewat WhatsApp, Telegram, atau pratinjau cepat.
-              </p>
-            </div>
-            <div className="mt-5 pt-3 border-t border-[#D9CEBC] grid grid-cols-2 gap-2">
-              <Button
-                type="button"
-                className="w-full justify-center gap-1.5 text-xs sm:text-sm"
-                disabled={Boolean(busy) || document.isEmpty}
-                onClick={() => runExport("png")}
-              >
-                <DownloadSimple size={15} weight="bold" aria-hidden="true" />
-                <span>{busy === "png" ? "Memproses..." : "Unduh PNG"}</span>
-              </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                className="w-full justify-center gap-1.5 text-xs sm:text-sm"
-                disabled={Boolean(busy) || document.isEmpty}
-                onClick={() => runExport("jpeg")}
-              >
-                <DownloadSimple size={15} weight="duotone" aria-hidden="true" />
-                <span>{busy === "jpeg" ? "Memproses..." : "Unduh JPG"}</span>
-              </Button>
-            </div>
-          </div>
 
-          {/* Word DOCX Format Card */}
-          <div className="rounded-xl border border-[#D9CEBC] bg-white p-5 flex flex-col justify-between hover:border-[#251813]/40 transition-colors">
-            <div>
-              <div className="flex items-center justify-between gap-2 mb-3">
-                <span className="inline-flex h-11 min-w-[4.25rem] items-center justify-center gap-1 rounded-xl bg-[#D6F3FA] px-3 text-[#124959] font-black text-xs border-2 border-[#251813]">
-                  <FileDoc size={16} weight="duotone" aria-hidden="true" />
-                  <span>DOCX</span>
-                </span>
-                <span className="text-xs font-semibold text-[#59483F]">Bisa Diedit</span>
-              </div>
-              <h3 className="font-bold text-base text-[#251813]">Dokumen Word</h3>
-              <p className="mt-1.5 text-xs sm:text-[13px] text-[#4E3E36] leading-relaxed">
-                Mudah disesuaikan ulang di Microsoft Word atau Google Docs.
-              </p>
-            </div>
-            <div className="mt-5 pt-3 border-t border-[#D9CEBC]">
-              <Button
-                type="button"
-                variant="secondary"
-                className="w-full justify-center gap-1.5"
-                disabled={Boolean(busy) || document.isEmpty}
-                onClick={() => runExport("docx")}
-              >
-                <DownloadSimple size={16} weight="duotone" aria-hidden="true" />
-                <span>{busy === "docx" ? "Memproses DOCX..." : "Unduh DOCX"}</span>
-              </Button>
-            </div>
-          </div>
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                <div ref={dropdownRef} className="relative flex-1 min-w-0">
+                  <button
+                    type="button"
+                    aria-haspopup="listbox"
+                    aria-expanded={formatMenuOpen}
+                    onClick={() => setFormatMenuOpen((prev) => !prev)}
+                    className="flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl border-2 border-[#C2B49E] bg-[#FFFDF8] px-3.5 py-2 text-left hover:border-[#251813] transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-[#251813] px-2 text-[11px] font-black ${selectedMeta.tintClass}`}
+                      >
+                        {selectedMeta.icon}
+                        <span>{selectedMeta.shortBadge}</span>
+                      </span>
+                      <span className="text-sm font-bold text-[#251813] truncate">
+                        {selectedMeta.label}
+                      </span>
+                    </span>
+                    <CaretDown
+                      size={16}
+                      weight="bold"
+                      className={`text-[#4E3E36] shrink-0 transition-transform duration-150 ${
+                        formatMenuOpen ? "rotate-180" : ""
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </button>
 
-          {/* TXT Format Card */}
-          <div className="rounded-xl border border-[#D9CEBC] bg-white p-5 flex flex-col justify-between hover:border-[#251813]/40 transition-colors">
-            <div>
-              <div className="flex items-center justify-between gap-2 mb-3">
-                <span className="inline-flex h-11 min-w-[3.75rem] items-center justify-center gap-1 rounded-xl bg-[#FFF0A8] px-2.5 text-[#4A3A2E] font-black text-xs border-2 border-[#251813]">
-                  <FileTxt size={16} weight="duotone" aria-hidden="true" />
-                  <span>TXT</span>
-                </span>
-                <span className="text-xs font-semibold text-[#59483F]">Teks Polos</span>
+                  {formatMenuOpen ? (
+                    <div
+                      role="listbox"
+                      aria-label="Pilihan format berkas CV"
+                      className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 rounded-xl border-2 border-[#251813] bg-white p-1.5 shadow-[3px_4px_0_rgba(37,24,19,0.16)] grid gap-1.5 max-h-[360px] overflow-y-auto"
+                    >
+                      {EXPORT_FORMAT_GROUPS.map((group) => (
+                        <div key={group.group} className="grid gap-0.5">
+                          <p className="px-2.5 pt-1 text-[10.5px] font-extrabold uppercase tracking-wider text-[#59483F]">
+                            {group.group}
+                          </p>
+                          {group.items.map((item) => {
+                            const selected = item.value === selectedFormat;
+                            return (
+                              <button
+                                key={item.value}
+                                type="button"
+                                role="option"
+                                aria-selected={selected}
+                                onClick={() => {
+                                  setSelectedFormat(item.value);
+                                  setFormatMenuOpen(false);
+                                }}
+                                className={`flex min-h-[44px] w-full items-start justify-between gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                                  selected
+                                    ? "bg-[#FFF8DF] ring-1 ring-[#251813]"
+                                    : "hover:bg-[#FAF5E8]"
+                                }`}
+                              >
+                                <div className="flex items-start gap-2.5 min-w-0">
+                                  <span
+                                    className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-[#251813] px-1.5 text-[10.5px] font-black mt-0.5 ${item.tintClass}`}
+                                  >
+                                    {item.icon}
+                                    <span>{item.shortBadge}</span>
+                                  </span>
+                                  <div className="min-w-0">
+                                    <p className="text-xs sm:text-[13px] font-bold text-[#251813] leading-snug">
+                                      {item.label}
+                                    </p>
+                                    <p className="text-[11px] text-[#59483F] leading-snug mt-0.5">
+                                      {item.description}
+                                    </p>
+                                  </div>
+                                </div>
+                                {selected ? (
+                                  <Check size={16} weight="bold" className="text-[#144C32] shrink-0 mt-1" aria-hidden="true" />
+                                ) : (
+                                  <span className="text-[10.5px] font-semibold text-[#59483F] shrink-0 mt-1">
+                                    {item.tag}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+
+                <Button
+                  type="button"
+                  disabled={Boolean(busy) || document.isEmpty}
+                  onClick={() => runExport(selectedFormat)}
+                  className="min-h-[48px] shrink-0 sm:min-w-[175px] justify-center gap-2"
+                >
+                  <DownloadSimple size={17} weight="bold" aria-hidden="true" />
+                  <span>
+                    {busy === selectedFormat ? "Memproses..." : `Unduh ${selectedMeta.shortBadge}`}
+                  </span>
+                </Button>
               </div>
-              <h3 className="font-bold text-base text-[#251813]">Teks Polos (TXT)</h3>
-              <p className="mt-1.5 text-xs sm:text-[13px] text-[#4E3E36] leading-relaxed">
-                Praktis untuk disalin ke formulir rekrutmen online.
-              </p>
+
+              <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs text-[#59483F] pt-0.5">
+                <p className="break-all">
+                  Nama berkas:{" "}
+                  <span className="font-mono font-bold text-[#251813]">
+                    {atsBaseFileName}.{selectedMeta.ext}
+                  </span>
+                  {(selectedFormat === "png" || selectedFormat === "jpeg") && pageInfo.estimatedPages > 1
+                    ? " (1 gambar per halaman)"
+                    : ""}
+                </p>
+                <p>{selectedMeta.description}</p>
+              </div>
             </div>
-            <div className="mt-5 pt-3 border-t border-[#D9CEBC]">
-              <Button
-                type="button"
-                variant="secondary"
-                className="w-full justify-center gap-1.5"
-                disabled={Boolean(busy) || document.isEmpty}
-                onClick={() => runExport("txt")}
+
+            {message ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className="rounded-xl border border-[#9FD499] bg-[#EEF9EB] px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-[#144C32]"
               >
-                <DownloadSimple size={16} weight="duotone" aria-hidden="true" />
-                <span>{busy === "txt" ? "Menyiapkan TXT..." : "Unduh TXT"}</span>
-              </Button>
-            </div>
+                {message}
+              </div>
+            ) : null}
           </div>
-        </div>
+        )}
 
         {/* Simulasi Bacaan ATS (Teks Linear) */}
         {!document.isEmpty ? (
@@ -803,15 +962,6 @@ export const ExportPanel = () => {
             ) : null}
           </div>
         ) : null}
-
-        {/* Feedback Message */}
-        <div role="status" aria-live="polite">
-          {message ? (
-            <div className="rounded-xl border border-[#9FD499] bg-white p-4 text-xs sm:text-sm font-semibold text-[#144C32]">
-              {message}
-            </div>
-          ) : null}
-        </div>
       </div>
       <TranslationComparePanel open={compareOpen} onClose={() => setCompareOpen(false)} />
     </SectionCard>
