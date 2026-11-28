@@ -70,7 +70,12 @@ const VALID_TABS: MasterTab[] = [
   "skills"
 ];
 
-const VALID_TEMPLATES: CvTemplate[] = ["compact_centered", "classic_editorial", "executive_left"];
+const VALID_TEMPLATES: CvTemplate[] = [
+  "compact_centered",
+  "classic_editorial",
+  "executive_left",
+  "modern_corporate"
+];
 const VALID_LOCAL_AI_MODES: LocalAiProvider[] = ["off", "webllm", "rest_api", "ollama", "lmstudio"];
 const VALID_REST_API_FORMATS: RestApiFormat[] = ["openai", "gemini", "get_query"];
 const VALID_REST_API_PRESETS: RestApiPresetId[] = ["gemini", "openrouter", "groq", "openai", "custom", "custom_get"];
@@ -171,6 +176,8 @@ type AppState = {
   setHydrated: (value: boolean) => void;
   setExperienceLevel: (level: ExperienceLevel) => void;
   updateContact: (field: keyof ResumeProfile["contact"], value: string) => void;
+  setContactPhoto: (photoDataUrl: string, showPhoto?: boolean) => void;
+  setShowPhoto: (show: boolean) => void;
   updateSummary: (value: string) => void;
   addExperience: () => void;
   updateExperience: (id: string, patch: Partial<WorkExperience>) => void;
@@ -362,7 +369,12 @@ const migrateLegacyProfile = (raw?: Partial<ResumeProfile>): ResumeProfile => {
 
   return {
     experienceLevel,
-    contact: { ...base.contact, ...(raw.contact ?? {}) },
+    contact: {
+      ...base.contact,
+      ...(raw.contact ?? {}),
+      photoDataUrl: typeof raw.contact?.photoDataUrl === "string" ? raw.contact.photoDataUrl : "",
+      showPhoto: Boolean(raw.contact?.showPhoto && raw.contact?.photoDataUrl)
+    },
     summary: raw.summary ?? "",
     workExperience,
     education,
@@ -611,6 +623,27 @@ export const useCvStore = create<AppState>()(
           }),
           { coalesceKey: `contact-${field}` }
         ),
+      setContactPhoto: (photoDataUrl, showPhoto) =>
+        commitResumeChange(
+          photoDataUrl ? "Perbarui pas foto CV" : "Hapus pas foto CV",
+          (curr) => ({
+            ...curr,
+            contact: {
+              ...curr.contact,
+              photoDataUrl,
+              showPhoto: photoDataUrl ? showPhoto ?? true : false
+            }
+          }),
+          { showToast: !photoDataUrl }
+        ),
+      setShowPhoto: (show) =>
+        commitResumeChange("Ubah tampilan pas foto", (curr) => ({
+          ...curr,
+          contact: {
+            ...curr.contact,
+            showPhoto: Boolean(show && curr.contact.photoDataUrl)
+          }
+        })),
       updateSummary: (value) =>
         commitResumeChange(
           "Ubah ringkasan profil",

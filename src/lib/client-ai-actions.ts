@@ -32,7 +32,9 @@ export const stripPiiFromResume = (resume: ResumeProfile): ResumeProfile => ({
     phone: "",
     location: "",
     linkedinUrl: "",
-    portfolioUrl: ""
+    portfolioUrl: "",
+    photoDataUrl: "",
+    showPhoto: false
   }
 });
 

@@ -21,7 +21,9 @@ export const emptyResumeProfile = (): ResumeProfile => ({
     phone: "",
     location: "",
     linkedinUrl: "",
-    portfolioUrl: ""
+    portfolioUrl: "",
+    photoDataUrl: "",
+    showPhoto: false
   },
   summary: "",
   workExperience: [],

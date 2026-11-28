@@ -1,6 +1,6 @@
 export type ExperienceLevel = "fresh_graduate" | "early_career" | "experienced";
 export type CvLanguage = "auto" | "id" | "en";
-export type CvTemplate = "compact_centered" | "classic_editorial" | "executive_left";
+export type CvTemplate = "compact_centered" | "classic_editorial" | "executive_left" | "modern_corporate";
 export type DetectedLanguage = "id" | "en" | "mixed";
 export type WorkType = "fulltime" | "internship" | "parttime" | "freelance";
 
@@ -12,6 +12,8 @@ export type Contact = {
   location: string;
   linkedinUrl: string;
   portfolioUrl: string;
+  photoDataUrl?: string;
+  showPhoto?: boolean;
 };
 
 export type WorkExperience = {
