@@ -39,7 +39,8 @@ type ApplyImportMode = "replace" | "merge";
 const TEMPLATE_LABELS = {
   compact_centered: "ATS Padat (Harvard / Tech)",
   classic_editorial: "ATS Standar (Klasik Lega)",
-  executive_left: "ATS Formal (Rata Kiri Serif)"
+  executive_left: "ATS Formal (Rata Kiri Serif)",
+  modern_corporate: "ATS Korporat (Aksen Biru & Pas Foto)"
 } as const;
 
 export const ImportPanel = () => {

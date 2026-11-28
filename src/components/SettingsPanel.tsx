@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import {
   ArrowLeft,
+  Briefcase,
   CheckCircle,
   Database,
   DownloadSimple,
@@ -52,6 +53,13 @@ const TEMPLATE_OPTIONS: Array<{
     badge: "Formal",
     hint: "Header rata kiri dengan tipografi Serif klasik.",
     icon: <TextAlignLeft size={17} weight="duotone" aria-hidden="true" />
+  },
+  {
+    value: "modern_corporate",
+    label: "ATS Korporat",
+    badge: "Pas Foto",
+    hint: "Aksen biru korporat rata kiri dengan dukungan pas foto.",
+    icon: <Briefcase size={17} weight="duotone" aria-hidden="true" />
   }
 ];
 
@@ -232,7 +240,7 @@ export const SettingsPanel = () => {
                 </span>
               </div>
 
-              <div className="grid gap-2.5 sm:grid-cols-3" role="radiogroup" aria-label="Pilih gaya tata letak default">
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4" role="radiogroup" aria-label="Pilih gaya tata letak default">
                 {TEMPLATE_OPTIONS.map((opt) => {
                   const selected = cvTemplate === opt.value;
                   return (

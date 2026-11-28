@@ -7,6 +7,7 @@ import {
   ArrowsClockwise,
   ArrowsInLineVertical,
   ArrowsSplit,
+  Briefcase,
   Check,
   CheckCircle,
   Copy,
@@ -16,6 +17,7 @@ import {
   FileDoc,
   FilePdf,
   FileTxt,
+  Image as ImageIcon,
   Layout,
   Rows,
   SealCheck,
@@ -31,7 +33,7 @@ import { TranslationComparePanel } from "@/components/TranslationComparePanel";
 import { Button, SectionCard } from "@/components/ui";
 import { buildAtsFileName, collectPreExportAtsWarnings } from "@/lib/ats/hygiene";
 import { runProfileCondense, runProfileTranslation } from "@/lib/client-ai-actions";
-import { buildPlainTextResume, exportDocx, exportPdf, exportTextFallback } from "@/lib/exporters";
+import { buildPlainTextResume, exportDocx, exportImage, exportPdf, exportTextFallback } from "@/lib/exporters";
 import { useLiveAts } from "@/lib/live-ats";
 import { resolveActiveAiConfig } from "@/lib/local-ai/engine";
 import {
@@ -68,6 +70,13 @@ const TEMPLATE_OPTIONS: Array<{
     badge: "Formal",
     hint: "Header rata kiri dengan tipografi Serif klasik.",
     icon: <TextAlignLeft size={17} weight="duotone" aria-hidden="true" />
+  },
+  {
+    value: "modern_corporate",
+    label: "ATS Korporat",
+    badge: "Pas Foto",
+    hint: "Aksen biru korporat rata kiri dengan dukungan pas foto.",
+    icon: <Briefcase size={17} weight="duotone" aria-hidden="true" />
   }
 ];
 
@@ -104,6 +113,7 @@ export const ExportPanel = () => {
   const preTranslationBackup = useCvStore((state) => state.preTranslationBackup);
   const restorePreTranslationBackup = useCvStore((state) => state.restorePreTranslationBackup);
   const applyCondensedProfile = useCvStore((state) => state.applyCondensedProfile);
+  const setShowPhoto = useCvStore((state) => state.setShowPhoto);
   const translationStatus = useCvStore((state) => state.translationStatus);
   const setTranslationRuntime = useCvStore((state) => state.setTranslationRuntime);
 
@@ -120,7 +130,7 @@ export const ExportPanel = () => {
 
   const [message, setMessage] = useState("");
   const [translateProgress, setTranslateProgress] = useState("");
-  const [busy, setBusy] = useState<"pdf" | "docx" | "txt" | "translate" | "condense" | "">("");
+  const [busy, setBusy] = useState<"pdf" | "docx" | "txt" | "png" | "jpeg" | "translate" | "condense" | "">("");
   const [compareOpen, setCompareOpen] = useState(false);
   const [atsPreviewOpen, setAtsPreviewOpen] = useState(false);
   const [copiedPlainText, setCopiedPlainText] = useState(false);
@@ -175,7 +185,7 @@ export const ExportPanel = () => {
     }
   };
 
-  const runExport = async (kind: "pdf" | "docx" | "txt") => {
+  const runExport = async (kind: "pdf" | "docx" | "txt" | "png" | "jpeg") => {
     if (document.isEmpty) return;
 
     try {
@@ -184,6 +194,15 @@ export const ExportPanel = () => {
       if (kind === "pdf") await exportPdf(resume, activeLang, exportOptions);
       if (kind === "docx") await exportDocx(resume, activeLang, exportOptions);
       if (kind === "txt") exportTextFallback(resume, activeLang, exportOptions);
+      if (kind === "png" || kind === "jpeg") {
+        const res = await exportImage(resume, activeLang, { ...exportOptions, format: kind });
+        setMessage(
+          res.pageCount > 1
+            ? `${res.pageCount} gambar halaman CV (${res.fileNames.join(", ")}) berhasil diunduh ke perangkatmu.`
+            : `Gambar CV ${res.fileNames[0]} (${activeTemplateMeta.label}) berhasil diunduh ke perangkatmu.`
+        );
+        return;
+      }
       setMessage(
         `Berkas ${atsBaseFileName}.${kind} (${activeTemplateMeta.label}, ${
           activeLang === "id" ? "Bahasa Indonesia" : "Full ATS English"
@@ -312,7 +331,7 @@ export const ExportPanel = () => {
             {/* Gaya Tata Letak */}
             <div className="grid gap-2">
               <p className="text-xs font-bold uppercase tracking-wider text-[#59483F]">Gaya Tata Letak</p>
-              <div className="grid gap-2 grid-cols-3" role="radiogroup" aria-label="Pilih jenis tata letak ATS">
+              <div className="grid gap-2 grid-cols-2" role="radiogroup" aria-label="Pilih jenis tata letak ATS">
                 {TEMPLATE_OPTIONS.map((opt) => {
                   const selected = cvTemplate === opt.value;
                   return (
@@ -369,6 +388,27 @@ export const ExportPanel = () => {
               </div>
             </div>
           </div>
+
+          {/* Kontrol Pas Foto Cepat (jika pengguna sudah mengunggah foto di Langkah 1) */}
+          {resume.contact.photoDataUrl ? (
+            <div className="rounded-xl border border-[#D9CEBC] bg-[#FAF5E8] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <label className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#251813] cursor-pointer min-h-[44px]">
+                <input
+                  type="checkbox"
+                  checked={Boolean(resume.contact.showPhoto)}
+                  onChange={(event) => setShowPhoto(event.target.checked)}
+                  className="checkbox checkbox-sm border-[#251813]/40 checked:bg-[#1F6B57] checked:border-[#1F6B57]"
+                />
+                <span>Sertakan pas foto profil di PDF, Gambar (PNG/JPG), dan Word</span>
+              </label>
+              <Link
+                href="/master-cv"
+                className="text-xs font-bold text-[#1F6B57] hover:underline shrink-0"
+              >
+                Ganti foto
+              </Link>
+            </div>
+          ) : null}
 
           {/* Kontrol Terjemahan Full-Content 2 Arah (tampil saat mode terjemahan aktif) */}
           {cvLanguage !== "auto" || isTranslatedView || Boolean(preTranslationBackup) ? (
@@ -586,7 +626,7 @@ export const ExportPanel = () => {
         ) : null}
 
         {/* Export Formats Grid */}
-        <div className="grid gap-4 sm:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2">
           {/* PDF Format Card */}
           <div className="rounded-xl border border-[#D9CEBC] bg-white p-5 flex flex-col justify-between hover:border-[#251813]/40 transition-colors">
             <div>
@@ -611,6 +651,44 @@ export const ExportPanel = () => {
               >
                 <DownloadSimple size={16} weight="bold" aria-hidden="true" />
                 <span>{busy === "pdf" ? "Memproses PDF..." : "Unduh PDF"}</span>
+              </Button>
+            </div>
+          </div>
+
+          {/* Image Format Card (PNG / JPG) */}
+          <div className="rounded-xl border border-[#D9CEBC] bg-white p-5 flex flex-col justify-between hover:border-[#251813]/40 transition-colors">
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <span className="inline-flex h-11 min-w-[4.75rem] items-center justify-center gap-1 rounded-xl bg-[#DFF5DA] px-2.5 text-[#144C32] font-black text-xs border-2 border-[#251813]">
+                  <ImageIcon size={16} weight="duotone" aria-hidden="true" />
+                  <span>PNG / JPG</span>
+                </span>
+                <span className="text-xs font-bold text-[#144C32]">Kirim via Chat</span>
+              </div>
+              <h3 className="font-bold text-base text-[#251813]">Gambar CV (HD)</h3>
+              <p className="mt-1.5 text-xs sm:text-[13px] text-[#4E3E36] leading-relaxed">
+                Praktis dikirim langsung lewat WhatsApp, Telegram, atau pratinjau cepat.
+              </p>
+            </div>
+            <div className="mt-5 pt-3 border-t border-[#D9CEBC] grid grid-cols-2 gap-2">
+              <Button
+                type="button"
+                className="w-full justify-center gap-1.5 text-xs sm:text-sm"
+                disabled={Boolean(busy) || document.isEmpty}
+                onClick={() => runExport("png")}
+              >
+                <DownloadSimple size={15} weight="bold" aria-hidden="true" />
+                <span>{busy === "png" ? "Memproses..." : "Unduh PNG"}</span>
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                className="w-full justify-center gap-1.5 text-xs sm:text-sm"
+                disabled={Boolean(busy) || document.isEmpty}
+                onClick={() => runExport("jpeg")}
+              >
+                <DownloadSimple size={15} weight="duotone" aria-hidden="true" />
+                <span>{busy === "jpeg" ? "Memproses..." : "Unduh JPG"}</span>
               </Button>
             </div>
           </div>
