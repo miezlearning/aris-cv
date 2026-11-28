@@ -5,6 +5,7 @@ import {
   INDONESIAN_MARKERS,
   translateProfileDeterministic
 } from "@/lib/ats/translator";
+import { resolveOrganizationDates } from "@/lib/chronology";
 import { compact } from "@/lib/text";
 
 export type SectionKey =
@@ -293,7 +294,7 @@ const buildProjectEntries = (resume: ResumeProfile, labels: DocLabels): ResumeEn
     })
     .filter((entry): entry is ResumeEntry => entry !== null);
 
-const buildOrganizationEntries = (resume: ResumeProfile): ResumeEntry[] =>
+const buildOrganizationEntries = (resume: ResumeProfile, labels: DocLabels): ResumeEntry[] =>
   (resume.organizations ?? [])
     .map((item): ResumeEntry | null => {
       const rolePart = (item.role ?? "").trim();
@@ -301,7 +302,10 @@ const buildOrganizationEntries = (resume: ResumeProfile): ResumeEntry[] =>
       const title = compact([rolePart, orgPart]).join(" | ");
       const titlePrimary = rolePart || orgPart;
       const titleSecondary = rolePart && orgPart ? orgPart : "";
-      const meta = (item.period ?? "").trim();
+      const resolved = resolveOrganizationDates(item);
+      const start = resolved.startDate.trim();
+      const end = normalizeEndDate(resolved.endDate, resolved.isCurrent, labels.present);
+      const meta = compact([start, end]).join(" - ") || (item.period ?? "").trim();
       const bullets = (item.bulletPoints ?? []).map((b) => b.trim()).filter(Boolean);
 
       if (!title && !bullets.length) return null;
@@ -491,7 +495,7 @@ export const buildResumeDocument = (
     });
   }
 
-  const organizations = buildOrganizationEntries(effectiveResume);
+  const organizations = buildOrganizationEntries(effectiveResume, labels);
   if (organizations.length) {
     sectionMap.set("organizations", {
       sectionKey: "organizations",
@@ -559,15 +563,31 @@ export const buildResumeDocument = (
   };
 };
 
-export const estimateA4Pages = (doc: ResumeDocument): { estimatedPages: number; lineEstimate: number } => {
-  if (doc.isEmpty) return { estimatedPages: 1, lineEstimate: 0 };
+export type A4PageEstimate = {
+  estimatedPages: number;
+  lineEstimate: number;
+  linesPerPage: number;
+  fillPercent: number;
+  overflowLines: number;
+};
 
+export const estimateA4Pages = (doc: ResumeDocument): A4PageEstimate => {
   const isCompact = doc.template === "compact_centered";
   const isExecutive = doc.template === "executive_left";
-  const charsPerLine = isCompact ? 114 : isExecutive ? 84 : 88;
-  const headingWeight = isCompact ? 1.45 : 2.2;
-  const entryHeaderWeight = isCompact ? 1.15 : isExecutive ? 2.1 : 1.4;
-  const linesPerPage = isCompact ? 72 : isExecutive ? 45 : 47;
+  const charsPerLine = isCompact ? 112 : isExecutive ? 90 : 94;
+  const headingWeight = isCompact ? 1.5 : isExecutive ? 2.2 : 2.1;
+  const entryHeaderWeight = isCompact ? 1.25 : isExecutive ? 2.2 : 1.5;
+  const linesPerPage = isCompact ? 70 : isExecutive ? 50 : 54;
+
+  if (doc.isEmpty) {
+    return {
+      estimatedPages: 1,
+      lineEstimate: 0,
+      linesPerPage,
+      fillPercent: 0,
+      overflowLines: 0
+    };
+  }
 
   let lines = 0;
   if (doc.name) lines += isCompact ? 1.7 : 2;
@@ -592,7 +612,9 @@ export const estimateA4Pages = (doc: ResumeDocument): { estimatedPages: number; 
 
   const lineEstimate = Math.round(lines);
   const estimatedPages = Math.max(1, Math.ceil(lineEstimate / linesPerPage));
-  return { estimatedPages, lineEstimate };
+  const fillPercent = Math.round((lineEstimate / linesPerPage) * 100);
+  const overflowLines = Math.max(0, lineEstimate - linesPerPage);
+  return { estimatedPages, lineEstimate, linesPerPage, fillPercent, overflowLines };
 };
 
 export const getMissingParts = (resume: ResumeProfile): string[] => {
