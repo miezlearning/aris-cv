@@ -53,7 +53,11 @@ export type OrganizationItem = {
   id: string;
   organization: string;
   role: string;
+  /** Disimpan untuk kompatibilitas mundur; disinkronkan dari startDate/endDate/isCurrent. */
   period: string;
+  startDate?: string;
+  endDate?: string;
+  isCurrent?: boolean;
   bulletPoints: string[];
 };
 

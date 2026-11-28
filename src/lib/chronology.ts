@@ -55,6 +55,64 @@ export const isPresentToken = (raw?: string): boolean => {
   return Boolean(trimmed && PRESENT_RE.test(trimmed));
 };
 
+export const splitPeriodToDateRange = (
+  period?: string
+): { startDate: string; endDate: string; isCurrent: boolean } => {
+  const clean = (period ?? "").trim();
+  if (!clean) return { startDate: "", endDate: "", isCurrent: false };
+
+  if (isPresentToken(clean)) {
+    return { startDate: "", endDate: "Present", isCurrent: true };
+  }
+
+  const isIsoSingle = /^(?:19|20)\d{2}-\d{1,2}(?:-\d{1,2})?$/.test(clean);
+  const parts = isIsoSingle
+    ? [clean]
+    : clean
+        .split(RANGE_SPLIT_RE)
+        .map((part) => part.trim())
+        .filter(Boolean);
+
+  if (parts.length >= 2) {
+    const startDate = parts[0];
+    const rawEnd = parts[parts.length - 1];
+    const isCurrent = isPresentToken(rawEnd);
+    return {
+      startDate,
+      endDate: isCurrent ? "Present" : rawEnd,
+      isCurrent
+    };
+  }
+
+  return { startDate: clean, endDate: "", isCurrent: false };
+};
+
+export const formatPeriodRange = (
+  startDate?: string,
+  endDate?: string,
+  isCurrent?: boolean,
+  presentLabel = "Present"
+): string => {
+  const start = (startDate ?? "").trim();
+  const active = Boolean(isCurrent) || isPresentToken(endDate);
+  const end = active ? presentLabel : (endDate ?? "").trim();
+  return [start, end].filter(Boolean).join(" - ");
+};
+
+export const resolveOrganizationDates = (
+  item: Pick<OrganizationItem, "period" | "startDate" | "endDate" | "isCurrent">
+): { startDate: string; endDate: string; isCurrent: boolean } => {
+  if (item.startDate !== undefined || item.endDate !== undefined || item.isCurrent !== undefined) {
+    const isCurrent = Boolean(item.isCurrent) || isPresentToken(item.endDate);
+    return {
+      startDate: item.startDate ?? "",
+      endDate: isCurrent ? "Present" : item.endDate ?? "",
+      isCurrent
+    };
+  }
+  return splitPeriodToDateRange(item.period);
+};
+
 /**
  * Mengubah teks tanggal CV (MM/YYYY, YYYY-MM, Bulan YYYY, atau YYYY)
  * menjadi indeks bulan numerik agar mudah dibandingkan secara kronologis.
@@ -222,11 +280,34 @@ export const sortProjectsDesc = (items: ProjectItem[]): ProjectItem[] =>
 export const isProjectsChronological = (items: ProjectItem[]): boolean =>
   isPeriodChronological(items, (item) => item.period);
 
-export const sortOrganizationsDesc = (items: OrganizationItem[]): OrganizationItem[] =>
-  sortByPeriodDesc(items, (item) => item.period);
+const toOrganizationChronology = (item: OrganizationItem) => {
+  const resolved = resolveOrganizationDates(item);
+  return {
+    isCurrent: resolved.isCurrent,
+    start: parseDatePoint(resolved.startDate, "start"),
+    end: resolved.isCurrent ? null : parseDatePoint(resolved.endDate, "end")
+  };
+};
 
-export const isOrganizationsChronological = (items: OrganizationItem[]): boolean =>
-  isPeriodChronological(items, (item) => item.period);
+export const sortOrganizationsDesc = (items: OrganizationItem[]): OrganizationItem[] =>
+  [...items].sort((a, b) =>
+    compareChronologicalDescTuple(toOrganizationChronology(a), toOrganizationChronology(b))
+  );
+
+export const isOrganizationsChronological = (items: OrganizationItem[]): boolean => {
+  const dated = items
+    .map((item) => toOrganizationChronology(item))
+    .filter((info) => info.isCurrent || info.start !== null || info.end !== null);
+
+  if (dated.length < 2) return true;
+
+  for (let i = 1; i < dated.length; i += 1) {
+    if (compareChronologicalDescTuple(dated[i - 1], dated[i]) > 0) {
+      return false;
+    }
+  }
+  return true;
+};
 
 export const sortEducationDesc = (items: Education[]): Education[] =>
   sortByPeriodDesc(items, (item) => item.graduationDate);

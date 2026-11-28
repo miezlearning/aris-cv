@@ -125,6 +125,9 @@ export const sampleFreshGradProfile = (): ResumeProfile => ({
       organization: "Himpunan Mahasiswa Teknik Informatika",
       role: "Koordinator Divisi Akademik & Pelatihan",
       period: "Feb 2023 - Jan 2024",
+      startDate: "Feb 2023",
+      endDate: "Jan 2024",
+      isCurrent: false,
       bulletPoints: [
         "Mengkoordinasikan 4 seri lokakarya pemrograman web dan penggunaan Git yang diikuti 160 peserta mahasiswa lintas angkatan.",
         "Menyusun jadwal mentor sebaya dan materi modul belajar bersama 6 pengurus divisi."
@@ -246,6 +249,9 @@ export const sampleDemoProfile = (): ResumeProfile => ({
       organization: "Komunitas Open Source Indonesia",
       role: "Maintainer & Mentor",
       period: "Jan 2021 - Present",
+      startDate: "Jan 2021",
+      endDate: "Present",
+      isCurrent: true,
       bulletPoints: [
         "Menyelenggarakan lokakarya pemrograman bulanan dan menyusun pedoman kontribusi kode bagi kontributor baru."
       ]
