@@ -5,6 +5,7 @@ import { useState, type ReactNode } from "react";
 import {
   ArrowCounterClockwise,
   ArrowsClockwise,
+  ArrowsInLineVertical,
   ArrowsSplit,
   Check,
   CheckCircle,
@@ -29,10 +30,10 @@ import { LocalAiControlPanel } from "@/components/LocalAiControlPanel";
 import { TranslationComparePanel } from "@/components/TranslationComparePanel";
 import { Button, SectionCard } from "@/components/ui";
 import { buildAtsFileName, collectPreExportAtsWarnings } from "@/lib/ats/hygiene";
+import { runProfileCondense, runProfileTranslation } from "@/lib/client-ai-actions";
 import { buildPlainTextResume, exportDocx, exportPdf, exportTextFallback } from "@/lib/exporters";
 import { useLiveAts } from "@/lib/live-ats";
 import { resolveActiveAiConfig } from "@/lib/local-ai/engine";
-import { translateProfileWithLocalAi } from "@/lib/local-ai/tasks";
 import {
   buildResumeDocument,
   estimateA4Pages
@@ -102,6 +103,9 @@ export const ExportPanel = () => {
   const applyTranslationToEditor = useCvStore((state) => state.applyTranslationToEditor);
   const preTranslationBackup = useCvStore((state) => state.preTranslationBackup);
   const restorePreTranslationBackup = useCvStore((state) => state.restorePreTranslationBackup);
+  const applyCondensedProfile = useCvStore((state) => state.applyCondensedProfile);
+  const translationStatus = useCvStore((state) => state.translationStatus);
+  const setTranslationRuntime = useCvStore((state) => state.setTranslationRuntime);
 
   const aiEnabled = useCvStore((state) => state.aiEnabled);
   const localAiMode = useCvStore((state) => state.localAiMode);
@@ -116,7 +120,7 @@ export const ExportPanel = () => {
 
   const [message, setMessage] = useState("");
   const [translateProgress, setTranslateProgress] = useState("");
-  const [busy, setBusy] = useState<"pdf" | "docx" | "txt" | "translate" | "">("");
+  const [busy, setBusy] = useState<"pdf" | "docx" | "txt" | "translate" | "condense" | "">("");
   const [compareOpen, setCompareOpen] = useState(false);
   const [atsPreviewOpen, setAtsPreviewOpen] = useState(false);
   const [copiedPlainText, setCopiedPlainText] = useState(false);
@@ -138,6 +142,7 @@ export const ExportPanel = () => {
     activeLang,
     translatedOverride,
     isTranslatedView,
+    translationSourceLabel,
     contentHash: currentHash,
     translationAudit
   } = useLiveAts();
@@ -197,70 +202,69 @@ export const ExportPanel = () => {
     setBusy("translate");
     setMessage("");
     setTranslateProgress("");
+    setTranslationRuntime({ translationStatus: "translating", translationError: "" });
 
     const langLabel = activeLang === "en" ? "English ATS" : "Bahasa Indonesia ATS";
 
     try {
-      if (activeLocalConfig) {
-        const localTranslated = await translateProfileWithLocalAi(
-          activeLocalConfig,
-          resume,
-          activeLang,
-          (txt) => setTranslateProgress(txt)
-        );
-        setAiTranslatedProfile(activeLang, localTranslated, currentHash, activeLocalConfig.modelId);
-        setCvLanguage(activeLang);
-        setAutoTranslateContent(true);
-        setMessage(
-          `Terjemahan ${langLabel} berhasil diperhalus oleh AI lokal (${activeLocalConfig.modelId}) 100% di perangkatmu.`
-        );
-        return;
-      }
-
-      const anonymizedResume = {
-        ...resume,
-        contact: {
-          fullName: "",
-          headline: resume.contact.headline ?? "",
-          email: "",
-          phone: "",
-          location: "",
-          linkedinUrl: "",
-          portfolioUrl: ""
-        }
-      };
-
-      const response = await fetch("/api/translate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ resume: anonymizedResume, targetLang: activeLang }),
-        signal: AbortSignal.timeout(15000)
+      const result = await runProfileTranslation({
+        resume,
+        targetLang: activeLang,
+        activeLocalConfig,
+        onProgress: (txt) => setTranslateProgress(txt)
       });
 
-      const json = await response.json();
-      if (!response.ok || !json.success) {
-        throw new Error(json?.error?.message || "Gagal memperhalus terjemahan.");
-      }
-
-      const translatedProfile = {
-        ...json.data.profile,
-        contact: {
-          ...resume.contact,
-          headline: json.data.profile?.contact?.headline ?? resume.contact.headline
-        }
-      };
-      setAiTranslatedProfile(activeLang, translatedProfile, currentHash, json.data.provider);
+      setAiTranslatedProfile(activeLang, result.profile, currentHash, result.providerLabel);
       setCvLanguage(activeLang);
       setAutoTranslateContent(true);
+      setTranslationRuntime({ translationStatus: "idle", translationError: "" });
       setMessage(
-        json.data.provider === "deterministic"
-          ? `Terjemahan ${langLabel} lokal aktif (100% di perangkat). Kamu bisa membuka 'Teks Asli vs Translate' untuk suntingan manual atau mengaktifkan Asisten AI.`
-          : `Terjemahan ${langLabel} berhasil diperhalus tanpa mengirim identitas pribadimu.`
+        result.provider === "deterministic"
+          ? `Terjemahan ${langLabel} lokal aktif (offline). Buka 'Buka Teks Asli & Sunting Terjemahan' jika perlu penyuntingan manual.`
+          : `Terjemahan ${langLabel} berhasil diperbarui lewat ${result.providerLabel} tanpa mengirim identitas pribadimu.`
       );
     } catch (error) {
+      const errMsg = error instanceof Error ? error.message : `Menggunakan terjemahan ${langLabel} lokal secara bawaan.`;
+      setTranslationRuntime({ translationStatus: "error", translationError: errMsg });
+      setMessage(errMsg);
+    } finally {
+      setBusy("");
+      setTranslateProgress("");
+    }
+  };
+
+  const condenseTarget: 1 | 2 =
+    resume.experienceLevel === "experienced" && pageInfo.estimatedPages > 2 ? 2 : 1;
+
+  const handleCondenseFromExport = async () => {
+    if (document.isEmpty || busy) return;
+    setBusy("condense");
+    setMessage("");
+    setTranslateProgress("");
+
+    try {
+      const result = await runProfileCondense({
+        resume,
+        activeLocalConfig,
+        template: cvTemplate,
+        activeLang,
+        targetPages: condenseTarget,
+        jobTitle: jobTarget.jobTitle,
+        onProgress: (txt) => setTranslateProgress(txt)
+      });
+      if (result.changedFieldsCount > 0) {
+        applyCondensedProfile(
+          result.profile,
+          `Ringkas CV agar muat ${condenseTarget} hal. A4`
+        );
+      }
       setMessage(
-        error instanceof Error ? error.message : `Menggunakan terjemahan ${langLabel} lokal secara bawaan.`
+        result.changedFieldsCount > 0
+          ? `CV diringkas (${result.providerLabel}): ${result.beforeEstimate.fillPercent}% -> ${result.afterEstimate.fillPercent}% (~${result.afterEstimate.estimatedPages} hal. A4). Kamu bisa Ctrl+Z atau klik Urungkan jika ingin membatalkan.`
+          : "Teks CV sudah cukup ringkas. Pilih gaya ATS Padat jika ingin margin dan jarak baris lebih rapat."
       );
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Gagal meringkas CV agar muat A4.");
     } finally {
       setBusy("");
       setTranslateProgress("");
@@ -381,19 +385,29 @@ export const ExportPanel = () => {
                 </span>
               </label>
 
-              {translationAudit ? (
+              {translationAudit || translationStatus === "translating" ? (
                 <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
-                  <span className="inline-flex items-center gap-1 rounded-lg border border-[#9FD499] bg-white px-2.5 py-1 text-[#144C32]">
-                    <CheckCircle size={14} weight="fill" aria-hidden="true" />
-                    <span>
-                      Cakupan terjemahan: {translationAudit.fullyTranslatedCount}/{translationAudit.totalFields} bagian penuh
+                  {translationStatus === "translating" ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#94D1DF] bg-white px-2.5 py-1 text-[#124959]">
+                      <ArrowsClockwise size={14} className="animate-spin" aria-hidden="true" />
+                      <span>Menerjemahkan seluruh isi CV via API...</span>
                     </span>
-                  </span>
-                  {translationAudit.partialCount > 0 ? (
-                    <span className="inline-flex items-center gap-1 rounded-lg border border-[#DFC25A] bg-[#FFF0A8] px-2.5 py-1 text-[#4A3A2E]">
-                      <WarningCircle size={14} weight="duotone" aria-hidden="true" />
-                      <span>{translationAudit.partialCount} bagian perlu dicek</span>
-                    </span>
+                  ) : translationAudit ? (
+                    <>
+                      <span className="inline-flex items-center gap-1 rounded-lg border border-[#9FD499] bg-white px-2.5 py-1 text-[#144C32]">
+                        <CheckCircle size={14} weight="fill" aria-hidden="true" />
+                        <span>
+                          {translationSourceLabel ? `${translationSourceLabel} · ` : ""}
+                          {translationAudit.fullyTranslatedCount}/{translationAudit.totalFields} bagian penuh
+                        </span>
+                      </span>
+                      {translationAudit.partialCount > 0 ? (
+                        <span className="inline-flex items-center gap-1 rounded-lg border border-[#DFC25A] bg-[#FFF0A8] px-2.5 py-1 text-[#4A3A2E]">
+                          <WarningCircle size={14} weight="duotone" aria-hidden="true" />
+                          <span>{translationAudit.partialCount} bagian perlu dicek</span>
+                        </span>
+                      ) : null}
+                    </>
                   ) : null}
                 </div>
               ) : null}
@@ -416,17 +430,17 @@ export const ExportPanel = () => {
                     <Button
                       type="button"
                       variant="secondary"
-                      disabled={Boolean(busy)}
+                      disabled={Boolean(busy) || translationStatus === "translating"}
                       onClick={handleAiTranslatePolish}
                       className="min-h-[44px] text-xs gap-1.5"
                     >
                       <ShieldCheck size={15} weight="duotone" aria-hidden="true" />
                       <span>
-                        {busy === "translate"
-                          ? translateProgress || "Menerjemahkan..."
+                        {busy === "translate" || translationStatus === "translating"
+                          ? translateProgress || "Menerjemahkan via API..."
                           : activeLocalConfig
-                          ? `Perhalus Terjemahan (${activeLocalConfig.modelId})`
-                          : "Perhalus Terjemahan (Tanpa PII)"}
+                          ? `Perhalus dengan AI (${activeLocalConfig.modelId})`
+                          : "Terjemahkan Ulang via API (Tanpa PII)"}
                       </span>
                     </Button>
                   ) : null}
@@ -498,17 +512,30 @@ export const ExportPanel = () => {
               <SealCheck size={20} weight="duotone" className="text-[#144C32] shrink-0 mt-0.5" aria-hidden="true" />
               <div className="min-w-0">
                 <p className="text-xs sm:text-sm font-bold text-[#144C32]">
-                  Siap diunduh (~{pageInfo.estimatedPages} hal. A4 &middot; {activeTemplateMeta.label})
+                  Siap diunduh (~{pageInfo.estimatedPages} hal. A4 · {pageInfo.fillPercent}% dari 1 hal. &middot; {activeTemplateMeta.label})
                 </p>
                 <p className="text-xs text-[#144C32]/90 mt-0.5 break-all">
                   Nama berkas: <span className="font-mono font-bold">{atsBaseFileName}.pdf</span>
                 </p>
               </div>
             </div>
-            {resume.experienceLevel === "fresh_graduate" && pageInfo.estimatedPages > 1 ? (
-              <span className="rounded-lg border border-[#DFC25A] bg-[#FFF0A8] px-2.5 py-1 text-xs font-bold text-[#4A3A2E] shrink-0">
-                Tip: pilih ATS Padat agar muat 1 halaman
-              </span>
+            {pageInfo.estimatedPages > 1 ? (
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={Boolean(busy)}
+                  onClick={handleCondenseFromExport}
+                  className="min-h-[44px] text-xs gap-1.5"
+                >
+                  <ArrowsInLineVertical size={15} weight="bold" aria-hidden="true" />
+                  <span>
+                    {busy === "condense"
+                      ? translateProgress || "Meringkas CV..."
+                      : `Ringkas AI agar Muat ${condenseTarget} Hal.`}
+                  </span>
+                </Button>
+              </div>
             ) : null}
           </div>
         )}

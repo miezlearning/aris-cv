@@ -24,7 +24,7 @@ export const TranslationComparePanel = ({
   const setCvLanguage = useCvStore((state) => state.setCvLanguage);
   const setAutoTranslateContent = useCvStore((state) => state.setAutoTranslateContent);
 
-  const { activeLang, isTranslatedView, translationAudit } = useLiveAts();
+  const { activeLang, isTranslatedView, translationSourceLabel, translationAudit } = useLiveAts();
   const [filterMode, setFilterMode] = useState<"all" | "partial">("all");
   const [statusNotice, setStatusNotice] = useState("");
 
@@ -86,6 +86,7 @@ export const TranslationComparePanel = ({
               </h2>
               <p className="text-xs text-[#4E3E36]">
                 Sunting langsung kalimat terjemahan yang dirasa kurang pas.
+                {translationSourceLabel ? ` Sumber aktif: ${translationSourceLabel}.` : ""}
               </p>
             </div>
           </div>

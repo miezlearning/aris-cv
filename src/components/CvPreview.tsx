@@ -1,10 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { ArrowsOutSimple, ArrowsSplit, FileText, MagnifyingGlassPlus, Translate } from "@phosphor-icons/react";
+import { useEffect, useRef, useState } from "react";
+import {
+  ArrowsClockwise,
+  ArrowsInLineVertical,
+  ArrowsOutSimple,
+  ArrowsSplit,
+  ArrowUUpLeft,
+  FileText,
+  MagnifyingGlassPlus,
+  Translate
+} from "@phosphor-icons/react";
 import { TranslationComparePanel } from "@/components/TranslationComparePanel";
+import { runProfileCondense, runProfileTranslation } from "@/lib/client-ai-actions";
 import { useLiveAts } from "@/lib/live-ats";
+import { resolveActiveAiConfig } from "@/lib/local-ai/engine";
 import {
   buildResumeDocument,
   estimateA4Pages,
@@ -43,17 +54,71 @@ export const CvPreview = ({
   const setAutoTranslateContent = useCvStore((state) => state.setAutoTranslateContent);
   const preTranslationBackup = useCvStore((state) => state.preTranslationBackup);
   const applyTranslationToEditor = useCvStore((state) => state.applyTranslationToEditor);
+  const setAiTranslatedProfile = useCvStore((state) => state.setAiTranslatedProfile);
+  const translationStatus = useCvStore((state) => state.translationStatus);
+  const translationError = useCvStore((state) => state.translationError);
+  const setTranslationRuntime = useCvStore((state) => state.setTranslationRuntime);
+  const applyCondensedProfile = useCvStore((state) => state.applyCondensedProfile);
+  const undoResume = useCvStore((state) => state.undoResume);
+  const jobTarget = useCvStore((state) => state.jobTarget);
+
+  const aiEnabled = useCvStore((state) => state.aiEnabled);
+  const localAiMode = useCvStore((state) => state.localAiMode);
+  const localAiStatus = useCvStore((state) => state.localAiStatus);
+  const webLlmModelId = useCvStore((state) => state.webLlmModelId);
+  const localServerUrl = useCvStore((state) => state.localServerUrl);
+  const localServerModel = useCvStore((state) => state.localServerModel);
+  const restApiFormat = useCvStore((state) => state.restApiFormat);
+  const restApiUrl = useCvStore((state) => state.restApiUrl);
+  const restApiModel = useCvStore((state) => state.restApiModel);
+  const restApiKey = useCvStore((state) => state.restApiKey);
+
+  const activeLocalConfig = resolveActiveAiConfig({
+    aiEnabled,
+    localAiStatus,
+    localAiMode,
+    webLlmModelId,
+    localServerUrl,
+    localServerModel,
+    restApiFormat,
+    restApiUrl,
+    restApiModel,
+    restApiKey
+  });
 
   const {
     sourceLang,
     activeLang,
     translatedOverride,
     isTranslatedView,
+    translationSourceLabel,
+    contentHash,
     translationAudit
   } = useLiveAts();
 
   const [zoomMode, setZoomMode] = useState<"fit" | "full">("fit");
   const [compareOpen, setCompareOpen] = useState(false);
+  const [condenseBusy, setCondenseBusy] = useState(false);
+  const [condenseProgress, setCondenseProgress] = useState("");
+  const [condenseFeedback, setCondenseFeedback] = useState<{
+    kind: "success" | "error";
+    text: string;
+    suggestAi?: boolean;
+  } | null>(null);
+
+  const paperRef = useRef<HTMLDivElement | null>(null);
+  const [paperWidth, setPaperWidth] = useState(0);
+
+  useEffect(() => {
+    const el = paperRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect?.width ?? 0;
+      if (width > 0) setPaperWidth(width);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [zoomMode]);
 
   const document = buildResumeDocument(resume, activeLang, {
     template: cvTemplate,
@@ -65,8 +130,79 @@ export const CvPreview = ({
 
   const isCompact = cvTemplate === "compact_centered";
   const isExecutive = cvTemplate === "executive_left";
-  const isFreshGradOverOnePage =
-    !document.isEmpty && resume.experienceLevel === "fresh_graduate" && pageInfo.estimatedPages > 1;
+  const isOverOnePage = !document.isEmpty && pageInfo.estimatedPages > 1;
+  const condenseTarget: 1 | 2 =
+    resume.experienceLevel === "experienced" && pageInfo.estimatedPages > 2 ? 2 : 1;
+  const pageBreakTopPx =
+    zoomMode === "full"
+      ? 1018
+      : paperWidth > 0
+      ? Math.round(paperWidth * 1.4142)
+      : 980;
+
+  const handleRetranslate = async () => {
+    if (document.isEmpty || translationStatus === "translating") return;
+    setTranslationRuntime({ translationStatus: "translating", translationError: "" });
+    try {
+      const result = await runProfileTranslation({
+        resume,
+        targetLang: activeLang,
+        activeLocalConfig
+      });
+      setAiTranslatedProfile(activeLang, result.profile, contentHash, result.providerLabel);
+      setTranslationRuntime({ translationStatus: "idle", translationError: "" });
+    } catch (err) {
+      setTranslationRuntime({
+        translationStatus: "error",
+        translationError:
+          err instanceof Error ? err.message : "Gagal menerjemahkan CV. Coba lagi sebentar."
+      });
+    }
+  };
+
+  const handleCondenseToFit = async () => {
+    if (document.isEmpty || condenseBusy) return;
+    setCondenseBusy(true);
+    setCondenseProgress("");
+    setCondenseFeedback(null);
+    try {
+      const result = await runProfileCondense({
+        resume,
+        activeLocalConfig,
+        template: cvTemplate,
+        activeLang,
+        targetPages: condenseTarget,
+        jobTitle: jobTarget.jobTitle,
+        onProgress: (txt) => setCondenseProgress(txt)
+      });
+      if (result.changedFieldsCount > 0) {
+        applyCondensedProfile(
+          result.profile,
+          `Ringkas CV agar muat ${condenseTarget} hal. A4`
+        );
+      }
+      const stillOver = result.afterEstimate.estimatedPages > condenseTarget;
+      setCondenseFeedback({
+        kind: "success",
+        text:
+          result.changedFieldsCount > 0
+            ? `Berhasil diringkas (${result.providerLabel}): ${result.beforeEstimate.fillPercent}% -> ${result.afterEstimate.fillPercent}% (~${result.afterEstimate.estimatedPages} hal. A4).`
+            : "Teks CV sudah cukup padat. Coba pilih gaya Padat atau kurangi poin yang kurang relevan.",
+        suggestAi: result.isDeterministic && stillOver && !activeLocalConfig
+      });
+    } catch (err) {
+      setCondenseFeedback({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Gagal meringkas CV secara otomatis. Coba lagi atau sunting poin secara manual."
+      });
+    } finally {
+      setCondenseBusy(false);
+      setCondenseProgress("");
+    }
+  };
 
   return (
     <aside
@@ -113,56 +249,54 @@ export const CvPreview = ({
 
         <div className="flex flex-wrap items-center gap-1.5">
           {isModal ? (
-            <>
-              {/* Switcher Jenis Gaya ATS (hanya di Modal luas) */}
-              <div
-                role="group"
-                aria-label="Jenis template ATS"
-                className="inline-flex rounded-lg border border-[#D9CEBC] bg-[#F3E7C8] p-0.5 text-[11px] font-bold"
-              >
-                {TEMPLATE_PILLS.map((tpl) => (
-                  <button
-                    key={tpl.value}
-                    type="button"
-                    title={tpl.fullTitle}
-                    onClick={() => setCvTemplate(tpl.value)}
-                    aria-pressed={cvTemplate === tpl.value}
-                    className={`min-h-[36px] rounded-md px-2.5 transition-colors ${
-                      cvTemplate === tpl.value
-                        ? "bg-white text-[#251813] shadow-2xs"
-                        : "text-[#4E3E36] hover:text-[#251813]"
-                    }`}
-                  >
-                    {tpl.shortLabel}
-                  </button>
-                ))}
-              </div>
-
-              {/* Switcher Bahasa Cepat (hanya di Modal luas) */}
-              <div
-                role="group"
-                aria-label="Bahasa CV"
-                className="inline-flex rounded-lg border border-[#D9CEBC] bg-[#F3E7C8] p-0.5 text-[11px] font-bold"
-              >
-                {(["auto", "id", "en"] as CvLanguage[]).map((langOpt) => (
-                  <button
-                    key={langOpt}
-                    type="button"
-                    title={langOpt === "auto" ? "Gunakan bahasa asli teks CV" : `Terjemahkan ke ${langOpt.toUpperCase()}`}
-                    onClick={() => setCvLanguage(langOpt)}
-                    aria-pressed={cvLanguage === langOpt}
-                    className={`min-h-[36px] rounded-md px-2.5 transition-colors ${
-                      cvLanguage === langOpt
-                        ? "bg-white text-[#251813] shadow-2xs"
-                        : "text-[#4E3E36] hover:text-[#251813]"
-                    }`}
-                  >
-                    {langOpt === "auto" ? "Asli" : langOpt.toUpperCase()}
-                  </button>
-                ))}
-              </div>
-            </>
+            /* Switcher Jenis Gaya ATS (hanya di Modal luas) */
+            <div
+              role="group"
+              aria-label="Jenis template ATS"
+              className="inline-flex rounded-lg border border-[#D9CEBC] bg-[#F3E7C8] p-0.5 text-[11px] font-bold"
+            >
+              {TEMPLATE_PILLS.map((tpl) => (
+                <button
+                  key={tpl.value}
+                  type="button"
+                  title={tpl.fullTitle}
+                  onClick={() => setCvTemplate(tpl.value)}
+                  aria-pressed={cvTemplate === tpl.value}
+                  className={`min-h-[36px] rounded-md px-2.5 transition-colors cursor-pointer ${
+                    cvTemplate === tpl.value
+                      ? "bg-white text-[#251813] shadow-2xs"
+                      : "text-[#4E3E36] hover:text-[#251813]"
+                  }`}
+                >
+                  {tpl.shortLabel}
+                </button>
+              ))}
+            </div>
           ) : null}
+
+          {/* Switcher Bahasa Cepat (selalu tampil di Pratinjau & Modal) */}
+          <div
+            role="group"
+            aria-label="Bahasa CV"
+            className="inline-flex rounded-lg border border-[#D9CEBC] bg-[#F3E7C8] p-0.5 text-[11px] font-bold"
+          >
+            {(["auto", "id", "en"] as CvLanguage[]).map((langOpt) => (
+              <button
+                key={langOpt}
+                type="button"
+                title={langOpt === "auto" ? "Gunakan bahasa asli teks CV" : `Terjemahkan ke ${langOpt.toUpperCase()}`}
+                onClick={() => setCvLanguage(langOpt)}
+                aria-pressed={cvLanguage === langOpt}
+                className={`min-h-[36px] rounded-md px-2 transition-colors cursor-pointer ${
+                  cvLanguage === langOpt
+                    ? "bg-white text-[#251813] shadow-2xs"
+                    : "text-[#4E3E36] hover:text-[#251813]"
+                }`}
+              >
+                {langOpt === "auto" ? "Asli" : langOpt.toUpperCase()}
+              </button>
+            ))}
+          </div>
 
           {/* Kontrol Zoom */}
           <div
@@ -210,22 +344,24 @@ export const CvPreview = ({
         <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#94D1DF] bg-[#ECF9FC] px-3 py-2 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="inline-flex items-center gap-1.5 font-bold text-[#124959]">
-              <Translate size={15} weight="duotone" aria-hidden="true" />
+              {translationStatus === "translating" ? (
+                <ArrowsClockwise size={15} className="animate-spin shrink-0" aria-hidden="true" />
+              ) : (
+                <Translate size={15} weight="duotone" className="shrink-0" aria-hidden="true" />
+              )}
               <span>
-                {activeLang === "en"
+                {translationStatus === "translating"
+                  ? `Menerjemahkan ke ${activeLang === "en" ? "English" : "Bahasa Indonesia"}...`
+                  : activeLang === "en"
                   ? isTranslatedView
-                    ? translatedOverride
-                      ? "Mode ATS English: diperhalus / disunting"
-                      : "Mode ATS English: diterjemahkan lokal"
+                    ? `Mode ATS English: ${translationSourceLabel ?? "Siap"}`
                     : "Mode ATS English: hanya judul seksi"
                   : isTranslatedView
-                  ? translatedOverride
-                    ? "Mode Indonesia: diperhalus / disunting"
-                    : "Mode Indonesia: diterjemahkan lokal"
+                  ? `Mode Indonesia: ${translationSourceLabel ?? "Siap"}`
                   : "Mode Indonesia: hanya judul seksi"}
               </span>
             </span>
-            {translationAudit && translationAudit.partialCount > 0 ? (
+            {translationAudit && translationAudit.partialCount > 0 && translationStatus !== "translating" ? (
               <span className="rounded-md border border-[#DFC25A] bg-[#FFF0A8] px-1.5 py-0.5 text-[10.5px] font-bold text-[#4A3A2E]">
                 {translationAudit.partialCount} belum penuh
               </span>
@@ -233,11 +369,27 @@ export const CvPreview = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            {isTranslatedView ? (
+              <button
+                type="button"
+                disabled={translationStatus === "translating"}
+                onClick={handleRetranslate}
+                className="inline-flex items-center gap-1 min-h-[36px] rounded-md border border-[#124959]/40 bg-white px-2.5 py-1 text-[11px] font-bold text-[#124959] hover:bg-[#D6F3FA] transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <ArrowsClockwise
+                  size={12}
+                  weight="bold"
+                  className={translationStatus === "translating" ? "animate-spin" : ""}
+                  aria-hidden="true"
+                />
+                <span>Terjemahkan Ulang</span>
+              </button>
+            ) : null}
             {isTranslatedView || Boolean(preTranslationBackup) ? (
               <button
                 type="button"
                 onClick={() => setCompareOpen(true)}
-                className="inline-flex items-center gap-1 rounded-md border border-[#124959]/40 bg-white px-2 py-1 text-[11px] font-bold text-[#124959] hover:bg-[#D6F3FA] transition-colors"
+                className="inline-flex items-center gap-1 min-h-[36px] rounded-md border border-[#124959]/40 bg-white px-2.5 py-1 text-[11px] font-bold text-[#124959] hover:bg-[#D6F3FA] transition-colors cursor-pointer"
               >
                 <ArrowsSplit size={12} weight="bold" aria-hidden="true" />
                 <span>Teks Asli vs Translate</span>
@@ -247,7 +399,7 @@ export const CvPreview = ({
               <button
                 type="button"
                 onClick={() => setAutoTranslateContent(!autoTranslateContent)}
-                className="rounded-md border border-[#94D1DF] bg-white px-2 py-1 text-[11px] font-bold text-[#124959] hover:bg-[#D6F3FA] transition-colors"
+                className="min-h-[36px] rounded-md border border-[#94D1DF] bg-white px-2.5 py-1 text-[11px] font-bold text-[#124959] hover:bg-[#D6F3FA] transition-colors cursor-pointer"
               >
                 {autoTranslateContent ? "Pakai Teks Asli" : "Terjemahkan Isi"}
               </button>
@@ -257,19 +409,88 @@ export const CvPreview = ({
                 type="button"
                 onClick={() => applyTranslationToEditor(activeLang)}
                 title={`Salin versi ${activeLang === "en" ? "English" : "Bahasa Indonesia"} ini ke formulir Langkah 1 agar bisa disunting`}
-                className="rounded-md border border-[#1F6B57]/40 bg-[#DFF5DA] px-2 py-1 text-[11px] font-bold text-[#144C32] hover:bg-[#CDECC6] transition-colors"
+                className="min-h-[36px] rounded-md border border-[#1F6B57]/40 bg-[#DFF5DA] px-2.5 py-1 text-[11px] font-bold text-[#144C32] hover:bg-[#CDECC6] transition-colors cursor-pointer"
               >
                 Salin ke Editor
               </button>
             ) : null}
           </div>
+          {translationError ? (
+            <p role="alert" className="w-full text-[11px] font-semibold text-[#7B1F14]">
+              {translationError}
+            </p>
+          ) : null}
         </div>
       ) : null}
 
-      {/* Peringatan batas 1 halaman untuk Fresh Graduate */}
-      {isFreshGradOverOnePage ? (
-        <div className="mb-2.5 rounded-xl border border-[#DFC25A] bg-[#FFF0A8] px-3 py-2 text-xs font-semibold text-[#4A3A2E]">
-          CV diperkirakan melewati 1 halaman A4. Coba pilih gaya <span className="font-bold">Padat</span> atau ringkas poin yang kurang relevan.
+      {/* Peringatan batas halaman A4 + tombol AI Ringkas agar muat kertas */}
+      {isOverOnePage ? (
+        <div className="mb-2.5 rounded-xl border border-[#DFC25A] bg-[#FFF0A8] px-3 py-2.5 text-xs text-[#251813] grid gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="font-semibold text-[#4A3A2E] leading-relaxed">
+              CV diperkirakan <span className="font-bold">~{pageInfo.estimatedPages} hal. A4</span> ({pageInfo.fillPercent}% dari 1 hal.).{" "}
+              {resume.experienceLevel === "fresh_graduate"
+                ? "Untuk Fresh Graduate, target ideal adalah 1 halaman A4."
+                : "Ringkas kalimat atau pakai gaya Padat agar lebih nyaman dipindai HR."}
+            </p>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {cvTemplate !== "compact_centered" ? (
+                <button
+                  type="button"
+                  onClick={() => setCvTemplate("compact_centered")}
+                  className="inline-flex items-center min-h-[44px] rounded-lg border border-[#251813]/40 bg-white px-3 text-xs font-bold text-[#251813] hover:bg-[#FFF8DF] transition-colors cursor-pointer"
+                >
+                  Pakai Gaya Padat
+                </button>
+              ) : null}
+              <button
+                type="button"
+                disabled={condenseBusy}
+                onClick={handleCondenseToFit}
+                className="inline-flex items-center gap-1.5 min-h-[44px] rounded-lg border border-[#144C32] bg-[#1F6B57] px-3 text-xs font-bold text-white hover:bg-[#154538] transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <ArrowsInLineVertical size={14} weight="bold" aria-hidden="true" />
+                <span>
+                  {condenseBusy
+                    ? condenseProgress || "Meringkas CV..."
+                    : `Ringkas AI (Muat ${condenseTarget} Hal.)`}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {condenseFeedback ? (
+        <div
+          role={condenseFeedback.kind === "error" ? "alert" : "status"}
+          className={`mb-2.5 rounded-xl border px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2 ${
+            condenseFeedback.kind === "error"
+              ? "border-[#E9A590] bg-[#FFE3D8] text-[#7B1F14] font-semibold"
+              : "border-[#9FD499] bg-[#DFF5DA] text-[#144C32] font-semibold"
+          }`}
+        >
+          <span className="leading-relaxed">
+            {condenseFeedback.text}{" "}
+            {condenseFeedback.suggestAi ? (
+              <Link href="/pengaturan#ai" className="underline font-bold">
+                Hubungkan Asisten AI untuk peringkasan lebih dalam
+              </Link>
+            ) : null}
+          </span>
+          {condenseFeedback.kind === "success" ? (
+            <button
+              type="button"
+              onClick={() => {
+                undoResume();
+                setCondenseFeedback(null);
+              }}
+              className="inline-flex items-center gap-1 min-h-[36px] rounded-lg border border-[#144C32]/40 bg-white px-2.5 text-xs font-bold text-[#144C32] hover:bg-[#EEF9EB] cursor-pointer"
+            >
+              <ArrowUUpLeft size={13} weight="bold" aria-hidden="true" />
+              <span>Urungkan</span>
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -280,6 +501,7 @@ export const CvPreview = ({
         }`}
       >
         <div
+          ref={paperRef}
           className={`cv-paper relative mx-auto rounded-xs border border-stone-300 bg-white shadow-sm text-black break-words ${
             isExecutive ? "font-serif" : ""
           } ${
@@ -295,7 +517,8 @@ export const CvPreview = ({
           {!document.isEmpty && pageInfo.estimatedPages > 1 ? (
             <div
               aria-hidden="true"
-              className="no-print pointer-events-none absolute inset-x-4 top-[980px] border-t-2 border-dashed border-[#E86F4D]/70"
+              style={{ top: `${pageBreakTopPx}px` }}
+              className="no-print pointer-events-none absolute inset-x-4 border-t-2 border-dashed border-[#E86F4D]/70"
             >
               <span className="inline-block -translate-y-3 bg-[#FFE3D8] px-2 py-0.5 text-[10px] font-bold text-[#7B1F14] rounded">
                 Perkiraan batas akhir Halaman 1 (A4)
