@@ -8,6 +8,7 @@ import type {
 } from "@/types/resume";
 import { detectLanguage } from "@/lib/ats/normalizer";
 import { containsTermBoundary, normalizeForMatch } from "@/lib/ats/synonyms";
+import { formatPeriodRange, resolveOrganizationDates } from "@/lib/chronology";
 
 export const INDONESIAN_MARKERS = [
   "yang",
@@ -221,13 +222,13 @@ export const ENGLISH_MARKERS = [
   "performance"
 ];
 
-const hasIndonesianMarkers = (text: string): boolean => {
+export const hasIndonesianMarkers = (text: string): boolean => {
   const norm = normalizeForMatch(text);
   if (!norm) return false;
   return INDONESIAN_MARKERS.some((marker) => containsTermBoundary(norm, marker));
 };
 
-const hasEnglishMarkers = (text: string): boolean => {
+export const hasEnglishMarkers = (text: string): boolean => {
   const norm = normalizeForMatch(text);
   if (!norm) return false;
   return ENGLISH_MARKERS.some((marker) => containsTermBoundary(norm, marker));
@@ -1621,13 +1622,21 @@ export const translateProfileToEnglish = (profile: ResumeProfile): ResumeProfile
     bulletPoints: translateBullets(item.bulletPoints ?? [])
   }));
 
-  const organizations: OrganizationItem[] = (profile.organizations ?? []).map((item) => ({
-    ...item,
-    organization: translateFieldToEnglish(item.organization, "entity"),
-    role: translateFieldToEnglish(item.role, "prose"),
-    period: translatePeriodToEnglish(item.period),
-    bulletPoints: translateBullets(item.bulletPoints ?? [])
-  }));
+  const organizations: OrganizationItem[] = (profile.organizations ?? []).map((item) => {
+    const resolved = resolveOrganizationDates(item);
+    const startDate = translatePeriodToEnglish(resolved.startDate);
+    const endDate = resolved.isCurrent ? "Present" : translatePeriodToEnglish(resolved.endDate);
+    return {
+      ...item,
+      organization: translateFieldToEnglish(item.organization, "entity"),
+      role: translateFieldToEnglish(item.role, "prose"),
+      period: formatPeriodRange(startDate, endDate, resolved.isCurrent, "Present") || translatePeriodToEnglish(item.period),
+      startDate,
+      endDate,
+      isCurrent: resolved.isCurrent,
+      bulletPoints: translateBullets(item.bulletPoints ?? [])
+    };
+  });
 
   const certificationItems: CertificationItem[] = (profile.certificationItems ?? []).map((item) => ({
     ...item,
@@ -1698,13 +1707,21 @@ export const translateProfileToIndonesian = (profile: ResumeProfile): ResumeProf
     bulletPoints: translateBullets(item.bulletPoints ?? [])
   }));
 
-  const organizations: OrganizationItem[] = (profile.organizations ?? []).map((item) => ({
-    ...item,
-    organization: translateFieldToIndonesian(item.organization, "entity"),
-    role: translateFieldToIndonesian(item.role, "prose"),
-    period: translatePeriodToIndonesian(item.period),
-    bulletPoints: translateBullets(item.bulletPoints ?? [])
-  }));
+  const organizations: OrganizationItem[] = (profile.organizations ?? []).map((item) => {
+    const resolved = resolveOrganizationDates(item);
+    const startDate = translatePeriodToIndonesian(resolved.startDate);
+    const endDate = resolved.isCurrent ? "Sekarang" : translatePeriodToIndonesian(resolved.endDate);
+    return {
+      ...item,
+      organization: translateFieldToIndonesian(item.organization, "entity"),
+      role: translateFieldToIndonesian(item.role, "prose"),
+      period: formatPeriodRange(startDate, endDate, resolved.isCurrent, "Sekarang") || translatePeriodToIndonesian(item.period),
+      startDate,
+      endDate,
+      isCurrent: resolved.isCurrent,
+      bulletPoints: translateBullets(item.bulletPoints ?? [])
+    };
+  });
 
   const certificationItems: CertificationItem[] = (profile.certificationItems ?? []).map((item) => ({
     ...item,
