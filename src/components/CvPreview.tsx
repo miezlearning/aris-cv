@@ -9,11 +9,13 @@ import {
   ArrowsSplit,
   ArrowUUpLeft,
   FileText,
+  Image as ImageIcon,
   MagnifyingGlassPlus,
   Translate
 } from "@phosphor-icons/react";
 import { TranslationComparePanel } from "@/components/TranslationComparePanel";
 import { runProfileCondense, runProfileTranslation } from "@/lib/client-ai-actions";
+import { exportImage } from "@/lib/exporters";
 import { useLiveAts } from "@/lib/live-ats";
 import { resolveActiveAiConfig } from "@/lib/local-ai/engine";
 import {
@@ -27,13 +29,15 @@ import type { CvLanguage, CvTemplate } from "@/types/resume";
 const TEMPLATE_PILLS: Array<{ value: CvTemplate; shortLabel: string; fullTitle: string }> = [
   { value: "compact_centered", shortLabel: "Padat", fullTitle: "ATS Padat (Harvard / Tech, muat 1 halaman)" },
   { value: "classic_editorial", shortLabel: "Standar", fullTitle: "ATS Standar (Klasik Lega untuk umum/korporat)" },
-  { value: "executive_left", shortLabel: "Formal", fullTitle: "ATS Formal (Rata kiri Serif 2 baris)" }
+  { value: "executive_left", shortLabel: "Formal", fullTitle: "ATS Formal (Rata kiri Serif 2 baris)" },
+  { value: "modern_corporate", shortLabel: "Korporat", fullTitle: "ATS Korporat (Aksen biru, rata kiri, mendukung pas foto)" }
 ];
 
 const TEMPLATE_NAMES: Record<CvTemplate, string> = {
   compact_centered: "ATS Padat",
   classic_editorial: "ATS Standar",
-  executive_left: "ATS Formal Serif"
+  executive_left: "ATS Formal Serif",
+  modern_corporate: "ATS Korporat"
 };
 
 export const CvPreview = ({
@@ -98,6 +102,7 @@ export const CvPreview = ({
 
   const [zoomMode, setZoomMode] = useState<"fit" | "full">("fit");
   const [compareOpen, setCompareOpen] = useState(false);
+  const [imageBusy, setImageBusy] = useState(false);
   const [condenseBusy, setCondenseBusy] = useState(false);
   const [condenseProgress, setCondenseProgress] = useState("");
   const [condenseFeedback, setCondenseFeedback] = useState<{
@@ -130,6 +135,8 @@ export const CvPreview = ({
 
   const isCompact = cvTemplate === "compact_centered";
   const isExecutive = cvTemplate === "executive_left";
+  const isCorporate = cvTemplate === "modern_corporate";
+  const hasPhoto = Boolean(document.photoDataUrl);
   const isOverOnePage = !document.isEmpty && pageInfo.estimatedPages > 1;
   const condenseTarget: 1 | 2 =
     resume.experienceLevel === "experienced" && pageInfo.estimatedPages > 2 ? 2 : 1;
@@ -329,11 +336,37 @@ export const CvPreview = ({
             <button
               type="button"
               onClick={onOpenModal}
-              className="flex min-h-[36px] items-center gap-1 rounded-lg border border-[#C2B49E] bg-white px-2.5 py-1 text-xs font-bold text-[#251813] hover:bg-[#FFF8DF] transition-colors"
+              className="flex min-h-[36px] items-center gap-1 rounded-lg border border-[#C2B49E] bg-white px-2.5 py-1 text-xs font-bold text-[#251813] hover:bg-[#FFF8DF] transition-colors cursor-pointer"
               title="Buka tampilan layar penuh"
             >
               <ArrowsOutSimple size={13} weight="bold" aria-hidden="true" />
               <span>Perbesar</span>
+            </button>
+          ) : null}
+
+          {isModal && !document.isEmpty ? (
+            <button
+              type="button"
+              disabled={imageBusy}
+              onClick={async () => {
+                setImageBusy(true);
+                try {
+                  await exportImage(resume, activeLang, {
+                    template: cvTemplate,
+                    translateContent: isTranslatedView,
+                    translatedOverride,
+                    targetJobTitle: jobTarget.jobTitle,
+                    format: "png"
+                  });
+                } finally {
+                  setImageBusy(false);
+                }
+              }}
+              className="flex min-h-[36px] items-center gap-1 rounded-lg border border-[#144C32] bg-[#1F6B57] px-2.5 py-1 text-xs font-bold text-white hover:bg-[#154538] transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+              title="Unduh lembar CV sebagai gambar PNG"
+            >
+              <ImageIcon size={13} weight="bold" aria-hidden="true" />
+              <span>{imageBusy ? "Menyimpan..." : "Simpan PNG"}</span>
             </button>
           ) : null}
         </div>
@@ -540,37 +573,60 @@ export const CvPreview = ({
             <div className="text-[#000000]">
               <header
                 className={`rounded transition-colors ${
-                  isExecutive ? "text-left mb-3 border-b-2 border-black pb-2" : "text-center mb-2.5"
+                  hasPhoto
+                    ? `flex items-start justify-between gap-3 text-left ${isExecutive ? "mb-3 border-b-2 border-black pb-2" : "mb-2.5"}`
+                    : isExecutive
+                    ? "text-left mb-3 border-b-2 border-black pb-2"
+                    : isCorporate
+                    ? "text-left mb-2.5"
+                    : "text-center mb-2.5"
                 } ${highlightSection === "contact" ? "bg-[#FFF8DF] py-1.5 px-2 -mx-2 ring-1 ring-[#DFC25A]" : ""}`}
               >
-                {document.name ? (
-                  <h1
-                    className={`font-bold tracking-tight text-black leading-tight ${
-                      isCompact ? "text-base sm:text-[19px]" : isExecutive ? "text-xl sm:text-[23px]" : "text-lg sm:text-[22px]"
-                    }`}
-                  >
-                    {document.name}
-                  </h1>
-                ) : null}
+                <div className="min-w-0 flex-1">
+                  {document.name ? (
+                    <h1
+                      className={`font-bold tracking-tight leading-tight ${
+                        isCorporate ? "text-[#1D5BA6] uppercase" : "text-black"
+                      } ${
+                        isCompact ? "text-base sm:text-[19px]" : isExecutive ? "text-xl sm:text-[23px]" : "text-lg sm:text-[22px]"
+                      }`}
+                    >
+                      {document.name}
+                    </h1>
+                  ) : null}
 
-                {document.headline ? (
-                  <p
-                    className={`mt-0.5 font-bold text-black ${
-                      isCompact ? "text-[11px] sm:text-[11.5px]" : "text-xs sm:text-[12.5px]"
-                    }`}
-                  >
-                    {document.headline}
-                  </p>
-                ) : null}
+                  {document.headline ? (
+                    <p
+                      className={`mt-0.5 font-bold text-black ${
+                        isCompact ? "text-[11px] sm:text-[11.5px]" : "text-xs sm:text-[12.5px]"
+                      }`}
+                    >
+                      {document.headline}
+                    </p>
+                  ) : null}
 
-                {document.contact ? (
-                  <p
-                    className={`mt-0.5 text-[#222222] leading-snug ${
-                      isCompact ? "text-[9.5px] sm:text-[10px]" : "text-[10.5px] sm:text-[11px]"
-                    }`}
-                  >
-                    {document.contact}
-                  </p>
+                  {document.contact ? (
+                    <p
+                      className={`mt-0.5 text-[#222222] leading-snug ${
+                        isCompact ? "text-[9.5px] sm:text-[10px]" : "text-[10.5px] sm:text-[11px]"
+                      }`}
+                    >
+                      {document.contact}
+                    </p>
+                  ) : null}
+                </div>
+
+                {hasPhoto ? (
+                  <div className="shrink-0 w-[64px] h-[85px] sm:w-[74px] sm:h-[98px] border border-stone-300 bg-white overflow-hidden">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={document.photoDataUrl}
+                      alt="Pas foto CV"
+                      width={74}
+                      height={98}
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
                 ) : null}
               </header>
 
@@ -583,9 +639,17 @@ export const CvPreview = ({
                       isHighlighted ? "bg-[#FFF8DF]/80 py-1.5 px-2 -mx-2 ring-1 ring-[#DFC25A]" : ""
                     }`}
                   >
-                    <div className={`border-b border-black pb-0.5 ${isCompact ? "mb-1" : "mb-1.5"}`}>
+                    <div
+                      className={`${
+                        isCorporate
+                          ? "border-y border-[#1D5BA6]/85 py-0.5"
+                          : "border-b border-black pb-0.5"
+                      } ${isCompact ? "mb-1" : "mb-1.5"}`}
+                    >
                       <h2
-                        className={`font-bold uppercase tracking-wider text-black ${
+                        className={`font-bold uppercase tracking-wider ${
+                          isCorporate ? "text-[#1D5BA6]" : "text-black"
+                        } ${
                           isCompact ? "text-[10.5px] sm:text-[11px]" : "text-[11px] sm:text-[12px]"
                         }`}
                       >

@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   AddressBook,
   ArrowDown,
   ArrowUp,
   Briefcase,
+  Camera,
   CaretDown,
   Certificate,
   CodeBlock,
@@ -19,6 +20,7 @@ import {
   Student,
   Trash,
   TrendUp,
+  UserCircle,
   UsersThree,
   WarningCircle,
   Wrench
@@ -45,6 +47,7 @@ import {
   hasUnfilledPlaceholder,
   isValidEmailFormat
 } from "@/lib/ats/hygiene";
+import { processProfilePhotoFile } from "@/lib/photo-utils";
 import { useCvStore, type MasterTab } from "@/lib/store";
 import { splitList } from "@/lib/text";
 import type { ExperienceLevel, WorkType } from "@/types/resume";
@@ -289,7 +292,28 @@ export const MasterCvEditor = () => {
   const resume = useCvStore((state) => state.resumeProfile);
   const setExperienceLevel = useCvStore((state) => state.setExperienceLevel);
   const updateContact = useCvStore((state) => state.updateContact);
+  const setContactPhoto = useCvStore((state) => state.setContactPhoto);
+  const setShowPhoto = useCvStore((state) => state.setShowPhoto);
   const updateSummary = useCvStore((state) => state.updateSummary);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState("");
+
+  const handlePhotoFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setPhotoBusy(true);
+    setPhotoError("");
+    try {
+      const dataUrl = await processProfilePhotoFile(file);
+      setContactPhoto(dataUrl, true);
+    } catch (err) {
+      setPhotoError(err instanceof Error ? err.message : "Gagal memproses foto profil.");
+    } finally {
+      setPhotoBusy(false);
+      if (photoInputRef.current) photoInputRef.current.value = "";
+    }
+  };
 
   const addExperience = useCvStore((state) => state.addExperience);
   const updateExperience = useCvStore((state) => state.updateExperience);
@@ -600,6 +624,105 @@ export const MasterCvEditor = () => {
                     </button>
                   </div>
                 ) : null}
+              </div>
+
+              {/* Pas Foto Profil (Opsional) */}
+              <div className="sm:col-span-2 rounded-xl border border-[#D9CEBC] bg-[#FAF5E8] p-3.5 sm:p-4 grid gap-3">
+                <div className="flex flex-col sm:flex-row sm:items-start gap-4">
+                  <div className="shrink-0">
+                    {resume.contact.photoDataUrl ? (
+                      <div className="w-20 h-[106px] rounded-lg overflow-hidden border-2 border-[#251813] bg-white shadow-2xs">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={resume.contact.photoDataUrl}
+                          alt="Pratinjau pas foto CV"
+                          width={80}
+                          height={106}
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                    ) : (
+                      <div className="w-20 h-[106px] rounded-lg border-2 border-dashed border-[#C2B49E] bg-white grid place-items-center text-center p-1.5 text-[#59483F]">
+                        <div className="grid justify-items-center gap-1">
+                          <UserCircle size={26} weight="duotone" aria-hidden="true" />
+                          <span className="text-[10.5px] font-bold leading-tight">Tanpa foto</span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="min-w-0 flex-1 grid gap-2">
+                    <div>
+                      <p className="text-xs sm:text-sm font-bold text-[#251813]">
+                        Pas Foto Profil (Opsional)
+                      </p>
+                      <p className="text-xs text-[#4E3E36] leading-relaxed mt-0.5">
+                        Otomatis dipotong ke rasio 3:4 dan disimpan lokal di perangkatmu. Cocok untuk lamaran perusahaan lokal atau instansi, dan bisa disembunyikan kapan saja untuk CV ATS murni.
+                      </p>
+                    </div>
+
+                    <input
+                      ref={photoInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={handlePhotoFileChange}
+                      className="sr-only"
+                      id="profile-photo-upload-input"
+                    />
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={photoBusy}
+                        onClick={() => photoInputRef.current?.click()}
+                        className="min-h-[44px] text-xs gap-1.5"
+                      >
+                        <Camera size={15} weight="duotone" aria-hidden="true" />
+                        <span>
+                          {photoBusy
+                            ? "Memproses foto..."
+                            : resume.contact.photoDataUrl
+                            ? "Ganti Pas Foto"
+                            : "Unggah Pas Foto"}
+                        </span>
+                      </Button>
+
+                      {resume.contact.photoDataUrl ? (
+                        <Button
+                          type="button"
+                          variant="danger"
+                          onClick={() => {
+                            setContactPhoto("", false);
+                            setPhotoError("");
+                          }}
+                          className="min-h-[44px] text-xs gap-1.5"
+                        >
+                          <Trash size={14} weight="duotone" aria-hidden="true" />
+                          <span>Hapus Foto</span>
+                        </Button>
+                      ) : null}
+                    </div>
+
+                    {resume.contact.photoDataUrl ? (
+                      <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#251813] cursor-pointer min-h-[44px] w-fit">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(resume.contact.showPhoto)}
+                          onChange={(event) => setShowPhoto(event.target.checked)}
+                          className="checkbox checkbox-sm border-[#251813]/40 checked:bg-[#1F6B57] checked:border-[#1F6B57]"
+                        />
+                        <span>Tampilkan pas foto di kanan atas lembar CV</span>
+                      </label>
+                    ) : null}
+
+                    {photoError ? (
+                      <p role="alert" className="text-xs font-semibold text-[#7B1F14]">
+                        {photoError}
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
               </div>
             </div>
           </SectionCard>
