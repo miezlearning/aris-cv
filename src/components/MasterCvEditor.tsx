@@ -290,6 +290,8 @@ export const MasterCvEditor = () => {
   const activeTab = useCvStore((state) => state.activeMasterTab);
   const setActiveTab = useCvStore((state) => state.setActiveMasterTab);
   const resume = useCvStore((state) => state.resumeProfile);
+  const cvTemplate = useCvStore((state) => state.cvTemplate);
+  const setCvTemplate = useCvStore((state) => state.setCvTemplate);
   const setExperienceLevel = useCvStore((state) => state.setExperienceLevel);
   const updateContact = useCvStore((state) => state.updateContact);
   const setContactPhoto = useCvStore((state) => state.setContactPhoto);
@@ -653,11 +655,30 @@ export const MasterCvEditor = () => {
 
                   <div className="min-w-0 flex-1 grid gap-2">
                     <div>
-                      <p className="text-xs sm:text-sm font-bold text-[#251813]">
-                        Pas Foto Profil (Opsional)
-                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-xs sm:text-sm font-bold text-[#251813]">
+                          Pas Foto Profil (Opsional)
+                        </p>
+                        {resume.contact.photoDataUrl ? (
+                          cvTemplate === "modern_corporate" ? (
+                            <span
+                              className={`rounded-md border px-2 py-0.5 text-[10.5px] font-bold ${
+                                resume.contact.showPhoto
+                                  ? "border-[#9FD499] bg-[#DFF5DA] text-[#144C32]"
+                                  : "border-[#D9CEBC] bg-white text-[#59483F]"
+                              }`}
+                            >
+                              {resume.contact.showPhoto ? "Aktif di ATS Korporat" : "Disembunyikan"}
+                            </span>
+                          ) : (
+                            <span className="rounded-md border border-[#DFC25A] bg-[#FFF0A8] px-2 py-0.5 text-[10.5px] font-bold text-[#4A3A2E]">
+                              Khusus ATS Korporat
+                            </span>
+                          )
+                        ) : null}
+                      </div>
                       <p className="text-xs text-[#4E3E36] leading-relaxed mt-0.5">
-                        Otomatis dipotong ke rasio 3:4 dan disimpan lokal di perangkatmu. Cocok untuk lamaran perusahaan lokal atau instansi, dan bisa disembunyikan kapan saja untuk CV ATS murni.
+                        Otomatis dipotong ke rasio 3:4 dan disimpan lokal di perangkatmu. Tampil khusus saat gaya <strong className="font-bold text-[#251813]">ATS Korporat</strong> dipilih, sedangkan gaya ATS murni lainnya (Padat, Standar, Formal Serif) otomatis menyembunyikan foto.
                       </p>
                     </div>
 
@@ -704,6 +725,21 @@ export const MasterCvEditor = () => {
                       ) : null}
                     </div>
 
+                    {resume.contact.photoDataUrl && cvTemplate !== "modern_corporate" ? (
+                      <div className="rounded-xl border border-[#DFC25A] bg-[#FFF8DF] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[#4A3A2E]">
+                        <span className="leading-snug font-semibold">
+                          Pas foto tersimpan, namun hanya tampil saat gaya ATS Korporat dipilih.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setCvTemplate("modern_corporate")}
+                          className="min-h-[40px] rounded-lg border border-[#251813]/40 bg-white px-3 text-xs font-bold text-[#251813] hover:bg-[#FFF0A8] transition-colors cursor-pointer shrink-0"
+                        >
+                          Pakai Gaya ATS Korporat
+                        </button>
+                      </div>
+                    ) : null}
+
                     {resume.contact.photoDataUrl ? (
                       <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#251813] cursor-pointer min-h-[44px] w-fit">
                         <input
@@ -712,7 +748,11 @@ export const MasterCvEditor = () => {
                           onChange={(event) => setShowPhoto(event.target.checked)}
                           className="checkbox checkbox-sm border-[#251813]/40 checked:bg-[#1F6B57] checked:border-[#1F6B57]"
                         />
-                        <span>Tampilkan pas foto di kanan atas lembar CV</span>
+                        <span>
+                          {cvTemplate === "modern_corporate"
+                            ? "Tampilkan pas foto di kanan atas lembar CV"
+                            : "Tampilkan pas foto saat memakai ATS Korporat"}
+                        </span>
                       </label>
                     ) : null}
 

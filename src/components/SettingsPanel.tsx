@@ -57,8 +57,8 @@ const TEMPLATE_OPTIONS: Array<{
   {
     value: "modern_corporate",
     label: "ATS Korporat",
-    badge: "Pas Foto",
-    hint: "Aksen biru korporat rata kiri dengan dukungan pas foto.",
+    badge: "Foto · Multi-Hal.",
+    hint: "Aksen biru korporat rata kiri, mendukung pas foto 3:4 dan nyaman untuk 1-2+ halaman.",
     icon: <Briefcase size={17} weight="duotone" aria-hidden="true" />
   }
 ];

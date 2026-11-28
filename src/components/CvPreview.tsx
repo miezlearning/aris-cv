@@ -8,20 +8,26 @@ import {
   ArrowsOutSimple,
   ArrowsSplit,
   ArrowUUpLeft,
+  CaretDown,
+  DownloadSimple,
+  FileDoc,
+  FilePdf,
   FileText,
+  FileTxt,
   Image as ImageIcon,
   MagnifyingGlassPlus,
   Translate
 } from "@phosphor-icons/react";
 import { TranslationComparePanel } from "@/components/TranslationComparePanel";
 import { runProfileCondense, runProfileTranslation } from "@/lib/client-ai-actions";
-import { exportImage } from "@/lib/exporters";
+import { exportDocx, exportImage, exportPdf, exportTextFallback } from "@/lib/exporters";
 import { useLiveAts } from "@/lib/live-ats";
 import { resolveActiveAiConfig } from "@/lib/local-ai/engine";
 import {
   buildResumeDocument,
   estimateA4Pages,
-  getMissingParts
+  getMissingParts,
+  getRecommendedMaxPages
 } from "@/lib/resume-document";
 import { useCvStore, type MasterTab } from "@/lib/store";
 import type { CvLanguage, CvTemplate } from "@/types/resume";
@@ -30,7 +36,7 @@ const TEMPLATE_PILLS: Array<{ value: CvTemplate; shortLabel: string; fullTitle: 
   { value: "compact_centered", shortLabel: "Padat", fullTitle: "ATS Padat (Harvard / Tech, muat 1 halaman)" },
   { value: "classic_editorial", shortLabel: "Standar", fullTitle: "ATS Standar (Klasik Lega untuk umum/korporat)" },
   { value: "executive_left", shortLabel: "Formal", fullTitle: "ATS Formal (Rata kiri Serif 2 baris)" },
-  { value: "modern_corporate", shortLabel: "Korporat", fullTitle: "ATS Korporat (Aksen biru, rata kiri, mendukung pas foto)" }
+  { value: "modern_corporate", shortLabel: "Korporat", fullTitle: "ATS Korporat (Aksen biru, mendukung pas foto & multi-halaman)" }
 ];
 
 const TEMPLATE_NAMES: Record<CvTemplate, string> = {
@@ -102,7 +108,8 @@ export const CvPreview = ({
 
   const [zoomMode, setZoomMode] = useState<"fit" | "full">("fit");
   const [compareOpen, setCompareOpen] = useState(false);
-  const [imageBusy, setImageBusy] = useState(false);
+  const [modalDownloadOpen, setModalDownloadOpen] = useState(false);
+  const [downloadBusy, setDownloadBusy] = useState(false);
   const [condenseBusy, setCondenseBusy] = useState(false);
   const [condenseProgress, setCondenseProgress] = useState("");
   const [condenseFeedback, setCondenseFeedback] = useState<{
@@ -112,7 +119,29 @@ export const CvPreview = ({
   } | null>(null);
 
   const paperRef = useRef<HTMLDivElement | null>(null);
+  const modalDownloadRef = useRef<HTMLDivElement | null>(null);
   const [paperWidth, setPaperWidth] = useState(0);
+
+  useEffect(() => {
+    if (!modalDownloadOpen) return;
+    const handleOutside = (event: MouseEvent) => {
+      if (modalDownloadRef.current && !modalDownloadRef.current.contains(event.target as Node)) {
+        setModalDownloadOpen(false);
+      }
+    };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setModalDownloadOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", handleOutside);
+    window.addEventListener("keydown", handleEscape, true);
+    return () => {
+      window.removeEventListener("mousedown", handleOutside);
+      window.removeEventListener("keydown", handleEscape, true);
+    };
+  }, [modalDownloadOpen]);
 
   useEffect(() => {
     const el = paperRef.current;
@@ -137,15 +166,35 @@ export const CvPreview = ({
   const isExecutive = cvTemplate === "executive_left";
   const isCorporate = cvTemplate === "modern_corporate";
   const hasPhoto = Boolean(document.photoDataUrl);
-  const isOverOnePage = !document.isEmpty && pageInfo.estimatedPages > 1;
-  const condenseTarget: 1 | 2 =
-    resume.experienceLevel === "experienced" && pageInfo.estimatedPages > 2 ? 2 : 1;
+  const recommendedMaxPages = getRecommendedMaxPages(cvTemplate, resume.experienceLevel);
+  const showOverflowBanner = !document.isEmpty && pageInfo.estimatedPages > recommendedMaxPages;
+  const condenseTarget: 1 | 2 = recommendedMaxPages === 2 ? 2 : 1;
   const pageBreakTopPx =
     zoomMode === "full"
       ? 1018
       : paperWidth > 0
       ? Math.round(paperWidth * 1.4142)
       : 980;
+
+  const handleModalDownload = async (kind: "pdf" | "docx" | "png" | "jpeg" | "txt") => {
+    if (document.isEmpty || downloadBusy) return;
+    setDownloadBusy(true);
+    setModalDownloadOpen(false);
+    const opts = {
+      template: cvTemplate,
+      translateContent: isTranslatedView,
+      translatedOverride,
+      targetJobTitle: jobTarget.jobTitle
+    };
+    try {
+      if (kind === "pdf") await exportPdf(resume, activeLang, opts);
+      else if (kind === "docx") await exportDocx(resume, activeLang, opts);
+      else if (kind === "txt") exportTextFallback(resume, activeLang, opts);
+      else await exportImage(resume, activeLang, { ...opts, format: kind });
+    } finally {
+      setDownloadBusy(false);
+    }
+  };
 
   const handleRetranslate = async () => {
     if (document.isEmpty || translationStatus === "translating") return;
@@ -345,29 +394,80 @@ export const CvPreview = ({
           ) : null}
 
           {isModal && !document.isEmpty ? (
-            <button
-              type="button"
-              disabled={imageBusy}
-              onClick={async () => {
-                setImageBusy(true);
-                try {
-                  await exportImage(resume, activeLang, {
-                    template: cvTemplate,
-                    translateContent: isTranslatedView,
-                    translatedOverride,
-                    targetJobTitle: jobTarget.jobTitle,
-                    format: "png"
-                  });
-                } finally {
-                  setImageBusy(false);
-                }
-              }}
-              className="flex min-h-[36px] items-center gap-1 rounded-lg border border-[#144C32] bg-[#1F6B57] px-2.5 py-1 text-xs font-bold text-white hover:bg-[#154538] transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
-              title="Unduh lembar CV sebagai gambar PNG"
-            >
-              <ImageIcon size={13} weight="bold" aria-hidden="true" />
-              <span>{imageBusy ? "Menyimpan..." : "Simpan PNG"}</span>
-            </button>
+            <div ref={modalDownloadRef} className="relative">
+              <button
+                type="button"
+                disabled={downloadBusy}
+                aria-haspopup="menu"
+                aria-expanded={modalDownloadOpen}
+                onClick={() => setModalDownloadOpen((prev) => !prev)}
+                className="flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#144C32] bg-[#1F6B57] px-2.5 py-1 text-xs font-bold text-white hover:bg-[#154538] transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                title="Unduh CV dalam PDF, Word, Gambar, atau TXT"
+              >
+                <DownloadSimple size={14} weight="bold" aria-hidden="true" />
+                <span>{downloadBusy ? "Menyimpan..." : "Unduh"}</span>
+                <CaretDown
+                  size={12}
+                  weight="bold"
+                  className={`transition-transform duration-150 ${modalDownloadOpen ? "rotate-180" : ""}`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {modalDownloadOpen ? (
+                <div
+                  role="menu"
+                  aria-label="Pilih format unduhan CV"
+                  className="absolute right-0 top-[calc(100%+6px)] z-30 w-52 rounded-xl border-2 border-[#251813] bg-white p-1.5 shadow-[3px_4px_0_rgba(37,24,19,0.16)] grid gap-0.5"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => handleModalDownload("pdf")}
+                    className="flex min-h-[40px] w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-bold text-[#251813] hover:bg-[#FFF8DF] transition-colors cursor-pointer"
+                  >
+                    <FilePdf size={15} weight="duotone" className="text-[#7B1F14] shrink-0" aria-hidden="true" />
+                    <span>PDF (A4)</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => handleModalDownload("docx")}
+                    className="flex min-h-[40px] w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-bold text-[#251813] hover:bg-[#FFF8DF] transition-colors cursor-pointer"
+                  >
+                    <FileDoc size={15} weight="duotone" className="text-[#124959] shrink-0" aria-hidden="true" />
+                    <span>Word (DOCX)</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => handleModalDownload("png")}
+                    className="flex min-h-[40px] w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-bold text-[#251813] hover:bg-[#FFF8DF] transition-colors cursor-pointer"
+                  >
+                    <ImageIcon size={15} weight="duotone" className="text-[#144C32] shrink-0" aria-hidden="true" />
+                    <span>Gambar PNG (HD)</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => handleModalDownload("jpeg")}
+                    className="flex min-h-[40px] w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-bold text-[#251813] hover:bg-[#FFF8DF] transition-colors cursor-pointer"
+                  >
+                    <ImageIcon size={15} weight="duotone" className="text-[#144C32] shrink-0" aria-hidden="true" />
+                    <span>Gambar JPG (HD)</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => handleModalDownload("txt")}
+                    className="flex min-h-[40px] w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-bold text-[#251813] hover:bg-[#FFF8DF] transition-colors cursor-pointer"
+                  >
+                    <FileTxt size={15} weight="duotone" className="text-[#4A3A2E] shrink-0" aria-hidden="true" />
+                    <span>Teks Polos (TXT)</span>
+                  </button>
+                </div>
+              ) : null}
+            </div>
           ) : null}
         </div>
       </div>
@@ -457,17 +557,29 @@ export const CvPreview = ({
       ) : null}
 
       {/* Peringatan batas halaman A4 + tombol AI Ringkas agar muat kertas */}
-      {isOverOnePage ? (
-        <div className="mb-2.5 rounded-xl border border-[#DFC25A] bg-[#FFF0A8] px-3 py-2.5 text-xs text-[#251813] grid gap-2">
+      {showOverflowBanner ? (
+        <div
+          className={`mb-2.5 rounded-xl border px-3 py-2.5 text-xs text-[#251813] grid gap-2 ${
+            isCorporate
+              ? "border-[#94D1DF] bg-[#ECF9FC]"
+              : "border-[#DFC25A] bg-[#FFF0A8]"
+          }`}
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="font-semibold text-[#4A3A2E] leading-relaxed">
+            <p
+              className={`font-semibold leading-relaxed ${
+                isCorporate ? "text-[#124959]" : "text-[#4A3A2E]"
+              }`}
+            >
               CV diperkirakan <span className="font-bold">~{pageInfo.estimatedPages} hal. A4</span> ({pageInfo.fillPercent}% dari 1 hal.).{" "}
-              {resume.experienceLevel === "fresh_graduate"
+              {isCorporate
+                ? "ATS Korporat mendukung CV multi-halaman, namun 1-2 halaman umumnya paling nyaman dipindai HR."
+                : resume.experienceLevel === "fresh_graduate"
                 ? "Untuk Fresh Graduate, target ideal adalah 1 halaman A4."
                 : "Ringkas kalimat atau pakai gaya Padat agar lebih nyaman dipindai HR."}
             </p>
             <div className="flex flex-wrap items-center gap-1.5">
-              {cvTemplate !== "compact_centered" ? (
+              {!isCorporate && cvTemplate !== "compact_centered" ? (
                 <button
                   type="button"
                   onClick={() => setCvTemplate("compact_centered")}
@@ -551,10 +663,18 @@ export const CvPreview = ({
             <div
               aria-hidden="true"
               style={{ top: `${pageBreakTopPx}px` }}
-              className="no-print pointer-events-none absolute inset-x-4 border-t-2 border-dashed border-[#E86F4D]/70"
+              className={`no-print pointer-events-none absolute inset-x-4 border-t-2 border-dashed ${
+                isCorporate ? "border-[#C2B49E]" : "border-[#E86F4D]/70"
+              }`}
             >
-              <span className="inline-block -translate-y-3 bg-[#FFE3D8] px-2 py-0.5 text-[10px] font-bold text-[#7B1F14] rounded">
-                Perkiraan batas akhir Halaman 1 (A4)
+              <span
+                className={`inline-block -translate-y-3 px-2 py-0.5 text-[10px] font-bold rounded ${
+                  isCorporate ? "bg-[#FAF5E8] text-[#59483F]" : "bg-[#FFE3D8] text-[#7B1F14]"
+                }`}
+              >
+                {isCorporate
+                  ? "Batas Halaman 1 ke 2 (A4) · Multi-halaman normal di ATS Korporat"
+                  : "Perkiraan batas akhir Halaman 1 (A4)"}
               </span>
             </div>
           ) : null}
