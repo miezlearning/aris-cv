@@ -18,7 +18,8 @@ export class WebLlmCancelledError extends Error {
   }
 }
 
-const SESSION_API_KEY_STORAGE = "quicktailor-rest-api-key";
+const SESSION_API_KEY_STORAGE = "aris-cv-rest-api-key";
+const LEGACY_SESSION_API_KEY_STORAGE = "quicktailor-rest-api-key";
 
 let webLlmEngine: MLCEngineInterface | null = null;
 let webLlmWorker: Worker | null = null;
@@ -31,7 +32,11 @@ const cleanBaseUrl = (value: string) => value.trim().replace(/\/+$/, "");
 export const readSessionApiKey = (): string => {
   if (typeof window === "undefined") return "";
   try {
-    return window.sessionStorage.getItem(SESSION_API_KEY_STORAGE) ?? "";
+    return (
+      window.sessionStorage.getItem(SESSION_API_KEY_STORAGE) ??
+      window.sessionStorage.getItem(LEGACY_SESSION_API_KEY_STORAGE) ??
+      ""
+    );
   } catch {
     return "";
   }
@@ -751,7 +756,7 @@ const runRestApiCompletion = async (
     headers.Authorization = `Bearer ${config.apiKey.trim()}`;
   }
   if (base.includes("openrouter.ai")) {
-    headers["X-Title"] = "QuickTailor CV";
+    headers["X-Title"] = "Aris CV";
   }
 
   const response = await fetch(endpoint, {

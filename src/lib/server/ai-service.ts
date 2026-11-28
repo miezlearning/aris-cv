@@ -66,8 +66,8 @@ const callOpenRouter = async (prompt: string, apiKey: string): Promise<string | 
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey}`,
-        "HTTP-Referer": "https://quicktailor.cv",
-        "X-Title": "QuickTailor CV"
+        "HTTP-Referer": "https://aris-cv.vercel.app",
+        "X-Title": "Aris CV"
       },
       body: JSON.stringify({
         model: "openai/gpt-4o-mini",

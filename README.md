@@ -1,4 +1,4 @@
-# QuickTailor CV
+# Aris CV
 
 Website generator CV ATS berdasarkan `PRD.md`, dengan UI doodle art berbasis Tailwind dan daisyUI. UI memakai font stack Sunghyun Sans dengan fallback aman.
 

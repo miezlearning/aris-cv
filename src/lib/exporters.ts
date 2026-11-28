@@ -431,7 +431,7 @@ export const buildPdfDocument = async (
       author: document.name,
       subject: "Curriculum Vitae",
       keywords: "CV, ATS resume, curriculum vitae",
-      creator: "QuickTailor CV"
+      creator: "Aris CV"
     },
     el(Page, { size: "A4", style: styles.page }, ...children)
   );
@@ -651,7 +651,7 @@ export const buildDocxDocument = async (
   });
 
   return new Document({
-    creator: document.name || "QuickTailor CV",
+    creator: document.name || "Aris CV",
     title: document.name ? `CV ${document.name}` : "CV",
     description: "Curriculum Vitae",
     styles: {

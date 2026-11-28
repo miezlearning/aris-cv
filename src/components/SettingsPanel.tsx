@@ -110,7 +110,7 @@ export const SettingsPanel = () => {
       const anchor = document.createElement("a");
       const today = new Date().toISOString().slice(0, 10);
       anchor.href = url;
-      anchor.download = `quicktailor-cv-backup-${today}.json`;
+      anchor.download = `aris-cv-backup-${today}.json`;
       document.body.appendChild(anchor);
       anchor.click();
       document.body.removeChild(anchor);
@@ -135,7 +135,7 @@ export const SettingsPanel = () => {
       setResumeProfile(parsed.profile);
       setDataMessage(`Cadangan "${file.name}" berhasil dipulihkan ke Data CV.`);
     } catch {
-      setDataError("Berkas JSON tidak valid atau formatnya tidak dikenali. Pilih berkas cadangan QuickTailor (.json).");
+      setDataError("Berkas JSON tidak valid atau formatnya tidak dikenali. Pilih berkas cadangan Aris CV (.json).");
     } finally {
       if (restoreInputRef.current) restoreInputRef.current.value = "";
     }

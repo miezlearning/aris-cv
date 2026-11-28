@@ -232,7 +232,12 @@ const indexedDbStorage: StateStorage = {
     if (typeof window === "undefined") return null;
     try {
       const value = await get<string>(name);
-      return value ?? null;
+      if (value !== undefined && value !== null) return value;
+      if (name === "aris-cv-store") {
+        const legacy = await get<string>("quicktailor-cv-store");
+        return legacy ?? null;
+      }
+      return null;
     } catch {
       return null;
     }
@@ -1237,7 +1242,7 @@ export const useCvStore = create<AppState>()(
       };
     },
     {
-      name: "quicktailor-cv-store",
+      name: "aris-cv-store",
       storage: createJSONStorage(() => indexedDbStorage),
       partialize: (state) => ({
         resumeProfile: state.resumeProfile,

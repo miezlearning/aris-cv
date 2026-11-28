@@ -160,7 +160,7 @@ export const buildAtsFileName = (
   const namePart = sanitizeFileSegment(resume.contact?.fullName ?? "");
 
   if (!namePart) {
-    return `${prefix}_QuickTailor`;
+    return `${prefix}_ArisCV`;
   }
 
   const rawRole =

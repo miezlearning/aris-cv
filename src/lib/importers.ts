@@ -107,7 +107,7 @@ export const parseResumeInput = (raw: string): ParsedResumeResult => {
       const stats = computeStats(profile);
       return {
         profile,
-        message: "Data dari berkas QuickTailor berhasil dimasukkan. Periksa hasilnya di formulir di bawah.",
+        message: "Data dari berkas Aris CV berhasil dimasukkan. Periksa hasilnya di formulir di bawah.",
         stats,
         recommendedTemplate: (profile.skills.groups?.length ?? 0) > 0 ? "compact_centered" : "classic_editorial"
       };

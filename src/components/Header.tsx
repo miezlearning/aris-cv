@@ -127,7 +127,7 @@ export const Header = ({
             </motion.div>
             <div className="whitespace-nowrap">
               <span className="block text-base font-extrabold tracking-tight text-[#251813]">
-                QuickTailor CV
+                Aris CV
               </span>
             </div>
           </Link>

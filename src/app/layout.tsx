@@ -12,7 +12,7 @@ const plusJakartaSans = Plus_Jakarta_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "QuickTailor CV",
+  title: "Aris CV",
   description: "Susun CV yang cocok dengan lowongan yang kamu lamar, langsung di perangkat sendiri."
 };
 

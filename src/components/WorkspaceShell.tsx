@@ -264,7 +264,7 @@ export const WorkspaceShell = ({ currentPage }: { currentPage: WorkspacePage }) 
     return (
       <div className="flex-1 w-full min-h-[60vh] p-4 sm:p-6 grid place-items-center">
         <div className="surface-card p-8 text-center max-w-md">
-          <p className="text-xs font-bold uppercase tracking-widest text-[#59483F]">QuickTailor CV</p>
+          <p className="text-xs font-bold uppercase tracking-widest text-[#59483F]">Aris CV</p>
           <h1 className="mt-2 text-2xl font-bold text-[#251813]">Menyiapkan ruang kerja</h1>
           <p className="mt-2 text-sm text-[#4E3E36]">Memuat data lokal dari perangkatmu...</p>
         </div>
