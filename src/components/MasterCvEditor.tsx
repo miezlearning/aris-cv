@@ -31,13 +31,15 @@ import {
   isEducationChronological,
   isOrganizationsChronological,
   isProjectsChronological,
-  isWorkExperienceChronological
+  isWorkExperienceChronological,
+  resolveOrganizationDates
 } from "@/lib/chronology";
 import {
   cleanProfileUrl,
   countWords,
   getBulletHygieneWarnings,
   hasFirstPersonPronoun,
+  hasInvertedOrganizationDateRange,
   hasInvertedWorkDateRange,
   hasMessyUrl,
   hasUnfilledPlaceholder,
@@ -1237,95 +1239,143 @@ export const MasterCvEditor = () => {
                   </Button>
                 </div>
               ) : (
-                resume.organizations.map((org, orgIdx) => (
-                  <motion.div
-                    key={org.id}
-                    initial={{ opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="rounded-xl border border-[#D9CEBC] bg-white p-4 sm:p-5"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-4 border-b border-[#D9CEBC] pb-2.5">
-                      <span className="text-xs font-bold uppercase tracking-wider text-[#59483F]">
-                        Organisasi #{orgIdx + 1}
-                      </span>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <EntryOrderControls
-                          index={orgIdx}
-                          total={resume.organizations.length}
-                          itemLabel={`Organisasi #${orgIdx + 1}`}
-                          onMoveUp={() => moveOrganization(org.id, "up")}
-                          onMoveDown={() => moveOrganization(org.id, "down")}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => removeOrganization(org.id)}
-                          className="inline-flex items-center gap-1 min-h-[44px] px-2.5 text-xs font-bold text-[#7B1F14] hover:underline cursor-pointer"
-                        >
-                          <Trash size={14} weight="duotone" aria-hidden="true" />
-                          <span>Hapus</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="grid gap-4 sm:grid-cols-2 items-start">
-                      <Field label="Nama organisasi atau kepanitiaan">
-                        <TextInput
-                          value={org.organization}
-                          onChange={(event) => updateOrganization(org.id, { organization: event.target.value })}
-                          placeholder="Himpunan Mahasiswa / Panitia Seminar Nasional"
-                        />
-                      </Field>
-                      <Field label="Jabatan atau peran">
-                        <TextInput
-                          value={org.role}
-                          onChange={(event) => updateOrganization(org.id, { role: event.target.value })}
-                          placeholder="Koordinator Acara / Staf Hubungan Masyarakat"
-                        />
-                      </Field>
-                      <Field label="Periode keaktifan" hint="Contoh: Feb 2023 - Jan 2024.">
-                        <TextInput
-                          value={org.period}
-                          onChange={(event) => updateOrganization(org.id, { period: event.target.value })}
-                          placeholder="Feb 2023 - Jan 2024"
-                        />
-                      </Field>
-                    </div>
-
-                    <div className="mt-4 border-t border-[#D9CEBC] pt-4 grid gap-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="text-sm font-bold text-[#251813]">Kontribusi & hasil kegiatan</p>
-                        <BulletCountChip bullets={org.bulletPoints} ideal="2-4 poin" />
-                      </div>
-                      {org.bulletPoints.map((bullet, bIdx) => (
-                        <div key={`${org.id}-b-${bIdx}`} className="flex flex-col sm:flex-row gap-2 sm:items-start">
-                          <div className="flex-1">
-                            <TextArea
-                              rows={2}
-                              value={bullet}
-                              onChange={(event) => updateOrganizationBullet(org.id, bIdx, event.target.value)}
-                              placeholder="Contoh: Mengkoordinasikan 4 lokakarya pelatihan teknologi yang diikuti 160 peserta mahasiswa."
-                            />
-                            <BulletHygieneHints bullet={bullet} />
-                          </div>
-                          <Button
+                resume.organizations.map((org, orgIdx) => {
+                  const orgDates = resolveOrganizationDates(org);
+                  return (
+                    <motion.div
+                      key={org.id}
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      className="rounded-xl border border-[#D9CEBC] bg-white p-4 sm:p-5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-4 border-b border-[#D9CEBC] pb-2.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-bold uppercase tracking-wider text-[#59483F]">
+                            Organisasi #{orgIdx + 1}
+                          </span>
+                          {orgDates.isCurrent ? (
+                            <span className="rounded-md border border-[#9FD499] bg-[#DFF5DA] px-2 py-0.5 text-[11px] font-bold text-[#144C32]">
+                              Aktif
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <EntryOrderControls
+                            index={orgIdx}
+                            total={resume.organizations.length}
+                            itemLabel={`Organisasi #${orgIdx + 1}`}
+                            onMoveUp={() => moveOrganization(org.id, "up")}
+                            onMoveDown={() => moveOrganization(org.id, "down")}
+                          />
+                          <button
                             type="button"
-                            variant="danger"
-                            onClick={() => removeOrganizationBullet(org.id, bIdx)}
-                            className="shrink-0 self-end sm:self-start"
+                            onClick={() => removeOrganization(org.id)}
+                            className="inline-flex items-center gap-1 min-h-[44px] px-2.5 text-xs font-bold text-[#7B1F14] hover:underline cursor-pointer"
                           >
-                            Hapus
+                            <Trash size={14} weight="duotone" aria-hidden="true" />
+                            <span>Hapus</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid gap-4 sm:grid-cols-2 items-start">
+                        <Field label="Nama organisasi atau kepanitiaan">
+                          <TextInput
+                            value={org.organization}
+                            onChange={(event) => updateOrganization(org.id, { organization: event.target.value })}
+                            placeholder="Himpunan Mahasiswa / Panitia Seminar Nasional"
+                          />
+                        </Field>
+                        <Field label="Jabatan atau peran">
+                          <TextInput
+                            value={org.role}
+                            onChange={(event) => updateOrganization(org.id, { role: event.target.value })}
+                            placeholder="Koordinator Acara / Staf Hubungan Masyarakat"
+                          />
+                        </Field>
+                        <Field label="Tanggal mulai">
+                          <TextInput
+                            value={orgDates.startDate}
+                            onChange={(event) => updateOrganization(org.id, { startDate: event.target.value })}
+                            placeholder="Feb 2023"
+                          />
+                        </Field>
+                        <div className="flex flex-col gap-2">
+                          <Field label="Tanggal selesai">
+                            <TextInput
+                              value={orgDates.isCurrent ? "Present" : orgDates.endDate}
+                              disabled={orgDates.isCurrent}
+                              onChange={(event) =>
+                                updateOrganization(org.id, {
+                                  endDate: event.target.value,
+                                  isCurrent: /^(present|sekarang|saat ini)$/i.test(event.target.value.trim())
+                                })
+                              }
+                              placeholder="Jan 2024"
+                            />
+                          </Field>
+                          <label className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium text-[#251813] cursor-pointer min-h-[44px]">
+                            <input
+                              type="checkbox"
+                              className="checkbox checkbox-sm border-[#251813]/40 checked:bg-[#1F6B57] checked:border-[#1F6B57]"
+                              checked={orgDates.isCurrent}
+                              onChange={(event) =>
+                                updateOrganization(org.id, {
+                                  isCurrent: event.target.checked,
+                                  endDate: event.target.checked ? "Present" : ""
+                                })
+                              }
+                            />
+                            <span>Masih aktif di organisasi / kepanitiaan ini</span>
+                          </label>
+                        </div>
+                      </div>
+
+                      {hasInvertedOrganizationDateRange(org) ? (
+                        <p
+                          role="alert"
+                          className="mt-3 rounded-xl border border-[#E9A590] bg-[#FFE3D8] px-3 py-2 text-xs font-semibold text-[#7B1F14]"
+                        >
+                          Tanggal selesai lebih awal dari tanggal mulai. Periksa kembali periode organisasi ini.
+                        </p>
+                      ) : null}
+
+                      <div className="mt-4 border-t border-[#D9CEBC] pt-4 grid gap-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-sm font-bold text-[#251813]">Kontribusi & hasil kegiatan</p>
+                          <BulletCountChip bullets={org.bulletPoints} ideal="2-4 poin" />
+                        </div>
+                        {org.bulletPoints.map((bullet, bIdx) => (
+                          <div key={`${org.id}-b-${bIdx}`} className="flex flex-col sm:flex-row gap-2 sm:items-start">
+                            <div className="flex-1">
+                              <TextArea
+                                rows={2}
+                                value={bullet}
+                                onChange={(event) => updateOrganizationBullet(org.id, bIdx, event.target.value)}
+                                placeholder="Contoh: Mengkoordinasikan 4 lokakarya pelatihan teknologi yang diikuti 160 peserta mahasiswa."
+                              />
+                              <BulletHygieneHints bullet={bullet} />
+                            </div>
+                            <Button
+                              type="button"
+                              variant="danger"
+                              onClick={() => removeOrganizationBullet(org.id, bIdx)}
+                              className="shrink-0 self-end sm:self-start"
+                            >
+                              Hapus
+                            </Button>
+                          </div>
+                        ))}
+                        <div>
+                          <Button type="button" variant="secondary" onClick={() => addOrganizationBullet(org.id)} className="gap-1.5">
+                            <Plus size={14} weight="bold" aria-hidden="true" />
+                            <span>Tambah Poin Kontribusi</span>
                           </Button>
                         </div>
-                      ))}
-                      <div>
-                        <Button type="button" variant="secondary" onClick={() => addOrganizationBullet(org.id)} className="gap-1.5">
-                          <Plus size={14} weight="bold" aria-hidden="true" />
-                          <span>Tambah Poin Kontribusi</span>
-                        </Button>
                       </div>
-                    </div>
-                  </motion.div>
-                ))
+                    </motion.div>
+                  );
+                })
               )}
             </div>
           </SectionCard>
