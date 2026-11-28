@@ -173,7 +173,12 @@ const normalizeProfile = (input: Partial<ResumeProfile>): ResumeProfile => {
 
   return {
     experienceLevel: input.experienceLevel ?? (workExperience.length >= 2 ? "experienced" : "fresh_graduate"),
-    contact: { ...empty.contact, ...input.contact },
+    contact: {
+      ...empty.contact,
+      ...input.contact,
+      photoDataUrl: typeof input.contact?.photoDataUrl === "string" ? input.contact.photoDataUrl : "",
+      showPhoto: Boolean(input.contact?.showPhoto && input.contact?.photoDataUrl)
+    },
     summary: input.summary ?? "",
     workExperience,
     education: input.education?.length
@@ -440,7 +445,7 @@ const SECTION_HEADINGS: Array<{ section: Exclude<SectionName, "header">; regex: 
   {
     section: "skills",
     regex:
-      /^(keahlian|keterampilan|kemampuan|keahlian & alat|kompetensi|skills|technical skills|core competencies|competencies|skills & tools|technologies|tech stack)$/i
+      /^(keahlian|keterampilan|kemampuan|keahlian & alat|kompetensi|skills|areas of expertise|technical skills|core competencies|competencies|skills & tools|technologies|tech stack)$/i
   },
   {
     section: "certifications",

@@ -1313,7 +1313,9 @@ export const mergeResumeProfiles = (base: ResumeProfile, incoming: ResumeProfile
       phone: base.contact.phone.trim() || incoming.contact.phone,
       location: base.contact.location.trim() || incoming.contact.location,
       linkedinUrl: base.contact.linkedinUrl.trim() || incoming.contact.linkedinUrl,
-      portfolioUrl: base.contact.portfolioUrl.trim() || incoming.contact.portfolioUrl
+      portfolioUrl: base.contact.portfolioUrl.trim() || incoming.contact.portfolioUrl,
+      photoDataUrl: base.contact.photoDataUrl || incoming.contact.photoDataUrl || "",
+      showPhoto: Boolean(base.contact.photoDataUrl ? base.contact.showPhoto : incoming.contact.showPhoto)
     },
     summary: base.summary.trim() || incoming.summary,
     workExperience: mergedWork,
