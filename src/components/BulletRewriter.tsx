@@ -36,6 +36,7 @@ import { resolveActiveAiConfig } from "@/lib/local-ai/engine";
 import { rewriteBulletWithLocalAi, tailorSummaryWithLocalAi } from "@/lib/local-ai/tasks";
 import { useCvStore } from "@/lib/store";
 import { unique } from "@/lib/text";
+import type { CvLanguage } from "@/types/resume";
 
 const sourceTypeLabels = {
   work: "Pengalaman Kerja",
@@ -50,6 +51,8 @@ export const BulletRewriter = () => {
   const applyOptimizedBullet = useCvStore((state) => state.applyOptimizedBullet);
   const applyOptimizedSummary = useCvStore((state) => state.applyOptimizedSummary);
   const updateSuggestion = useCvStore((state) => state.updateSuggestion);
+  const cvLanguage = useCvStore((state) => state.cvLanguage);
+  const setCvLanguage = useCvStore((state) => state.setCvLanguage);
   const job = useCvStore((state) => state.jobTarget);
 
   const aiEnabled = useCvStore((state) => state.aiEnabled);
@@ -63,7 +66,7 @@ export const BulletRewriter = () => {
   const restApiModel = useCvStore((state) => state.restApiModel);
   const restApiKey = useCvStore((state) => state.restApiKey);
 
-  const { analytics, activeLang: targetLang } = useLiveAts();
+  const { analytics, activeLang: targetLang, effectiveResume, isTranslatedView } = useLiveAts();
 
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [sessionOriginals, setSessionOriginals] = useState<Record<string, string>>({});
@@ -71,11 +74,13 @@ export const BulletRewriter = () => {
   const [aiLoading, setAiLoading] = useState<Record<string, boolean>>({});
   const [cardMessage, setCardMessage] = useState<Record<string, string>>({});
   const [cardInventedWarning, setCardInventedWarning] = useState<Record<string, string[]>>({});
+  const [openQuickCards, setOpenQuickCards] = useState<Record<string, boolean>>({});
   const [filterMode, setFilterMode] = useState<"weak" | "all">("weak");
   const [examplesOpen, setExamplesOpen] = useState(false);
 
   const [summaryDraft, setSummaryDraft] = useState("");
   const [summaryEditorOpen, setSummaryEditorOpen] = useState(false);
+  const [summaryQuickOpen, setSummaryQuickOpen] = useState(false);
   const [summaryBusy, setSummaryBusy] = useState(false);
   const [summaryStatus, setSummaryStatus] = useState("");
   const [summaryInventedWarning, setSummaryInventedWarning] = useState<string[]>([]);
@@ -229,12 +234,13 @@ export const BulletRewriter = () => {
 
       setDrafts((prev) => ({ ...prev, [record.id]: localResult.suggestion }));
       setCardInventedWarning((prev) => ({ ...prev, [record.id]: localResult.inventedSkills }));
+      const langName = targetLang === "en" ? "English" : "Bahasa Indonesia";
       setCardMessage((prev) => ({
         ...prev,
         [record.id]:
           localResult.inventedSkills.length > 0
             ? `Periksa dulu: AI sempat menyertakan ${localResult.inventedSkills.join(", ")} yang belum ada di CV kamu.`
-            : `Disusun ulang oleh AI (${activeLocalConfig.modelId}). Periksa teksnya lalu klik 'Terapkan ke CV'.`
+            : `Disusun ulang oleh AI (${activeLocalConfig.modelId}) dalam ${langName}. Periksa teksnya lalu klik 'Terapkan ke CV'.`
       }));
     } catch (err) {
       setCardMessage((prev) => ({
@@ -270,10 +276,11 @@ export const BulletRewriter = () => {
         });
         setSummaryDraft(result.summary);
         setSummaryInventedWarning(result.inventedSkills);
+        const langName = targetLang === "en" ? "English" : "Bahasa Indonesia";
         setSummaryStatus(
           result.inventedSkills.length > 0
             ? `Periksa dulu: AI sempat menyebut ${result.inventedSkills.join(", ")} yang belum ada di CV kamu.`
-            : `Ringkasan diselaraskan oleh AI (${activeLocalConfig.modelId}). Sunting jika perlu lalu klik Terapkan.`
+            : `Ringkasan diselaraskan oleh AI (${activeLocalConfig.modelId}) dalam ${langName}. Sunting jika perlu lalu klik Terapkan.`
         );
       } catch (err) {
         setSummaryStatus(err instanceof Error ? err.message : "Gagal menyelaraskan ringkasan dengan AI.");
@@ -291,8 +298,10 @@ export const BulletRewriter = () => {
       return;
     }
 
+    const baseSummary =
+      isTranslatedView && effectiveResume.summary.trim() ? effectiveResume.summary : resume.summary;
     const instantDraft = tailorSummaryDeterministic({
-      summary: resume.summary,
+      summary: baseSummary,
       jobTitle: job.jobTitle,
       matchedKeywords: [...(analytics.matchedKeywords ?? []), ...(analytics.semanticKeywords ?? [])],
       targetLang,
@@ -383,42 +392,50 @@ export const BulletRewriter = () => {
             ) : null}
 
             {summaryEditorOpen ? (
-              <div className="grid gap-2.5 pt-1 border-t border-[#EFE7D6]">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#4E3E36] mr-1">
-                    <Lightning size={13} weight="duotone" aria-hidden="true" />
-                    <span>Quick Action Instan:</span>
-                  </span>
+              <div className="grid gap-2.5 pt-2 border-t border-[#EFE7D6]">
+                <div className="rounded-lg border border-[#EFE7D6] bg-[#FFFDF8]">
                   <button
                     type="button"
-                    onClick={() => handleOpenOrTailorSummary("align_role", false)}
-                    className="min-h-[34px] rounded-lg border border-[#D9CEBC] bg-[#FAF5E8] px-2.5 text-xs font-bold text-[#251813] hover:bg-[#FFF0A8]"
+                    aria-expanded={summaryQuickOpen}
+                    onClick={() => setSummaryQuickOpen((prev) => !prev)}
+                    className="flex min-h-[40px] w-full items-center justify-between gap-2 px-3 py-1.5 text-xs font-bold text-[#4E3E36] hover:bg-[#FAF5E8] rounded-lg transition-colors cursor-pointer"
                   >
-                    Fokus Posisi Target
+                    <span className="inline-flex items-center gap-1.5">
+                      <Lightning size={14} weight="duotone" aria-hidden="true" />
+                      <span>Aksi cepat ringkasan ({targetLang === "en" ? "English" : "Indonesia"})</span>
+                    </span>
+                    <CaretDown
+                      size={13}
+                      weight="bold"
+                      className={`transition-transform duration-150 ${summaryQuickOpen ? "rotate-180" : ""}`}
+                      aria-hidden="true"
+                    />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => handleOpenOrTailorSummary("highlight_skills", false)}
-                    className="min-h-[34px] rounded-lg border border-[#D9CEBC] bg-[#FAF5E8] px-2.5 text-xs font-bold text-[#251813] hover:bg-[#FFF0A8]"
-                  >
-                    Tonjolkan Skill Cocok
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleOpenOrTailorSummary("polish_ats", false)}
-                    className="min-h-[34px] rounded-lg border border-[#D9CEBC] bg-[#FAF5E8] px-2.5 text-xs font-bold text-[#251813] hover:bg-[#FFF0A8]"
-                  >
-                    Rapikan Gaya ATS
-                  </button>
-                  {activeLocalConfig ? (
-                    <button
-                      type="button"
-                      disabled={summaryBusy}
-                      onClick={() => handleOpenOrTailorSummary("align_role", true)}
-                      className="min-h-[34px] rounded-lg border border-[#144C32]/40 bg-[#DFF5DA] px-2.5 text-xs font-bold text-[#144C32] hover:bg-[#CDECC6]"
-                    >
-                      Poles dengan AI ({activeLocalConfig.modelId})
-                    </button>
+
+                  {summaryQuickOpen ? (
+                    <div className="flex flex-wrap items-center gap-1.5 border-t border-[#EFE7D6] px-3 py-2">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenOrTailorSummary("align_role", false)}
+                        className="min-h-[36px] rounded-lg border border-[#D9CEBC] bg-white px-2.5 text-xs font-bold text-[#251813] hover:bg-[#FFF0A8] cursor-pointer"
+                      >
+                        Fokus Posisi Target
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenOrTailorSummary("highlight_skills", false)}
+                        className="min-h-[36px] rounded-lg border border-[#D9CEBC] bg-white px-2.5 text-xs font-bold text-[#251813] hover:bg-[#FFF0A8] cursor-pointer"
+                      >
+                        Tonjolkan Skill Cocok
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenOrTailorSummary("polish_ats", false)}
+                        className="min-h-[36px] rounded-lg border border-[#D9CEBC] bg-white px-2.5 text-xs font-bold text-[#251813] hover:bg-[#FFF0A8] cursor-pointer"
+                      >
+                        Rapikan Gaya ATS
+                      </button>
+                    </div>
                   ) : null}
                 </div>
 
@@ -452,11 +469,25 @@ export const BulletRewriter = () => {
                       applyOptimizedSummary(summaryDraft.trim(), "Terapkan ringkasan profil");
                       setSummaryStatus("Ringkasan profil diperbarui di CV. Skor ATS Live otomatis disesuaikan.");
                     }}
-                    className="min-h-[40px] text-xs gap-1.5"
+                    className="min-h-[44px] text-xs gap-1.5"
                   >
                     <CheckCircle size={15} weight="duotone" aria-hidden="true" />
                     <span>Terapkan ke Ringkasan CV</span>
                   </Button>
+                  {activeLocalConfig ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={summaryBusy}
+                      onClick={() => handleOpenOrTailorSummary("align_role", true)}
+                      className="min-h-[44px] text-xs gap-1.5 border-[#144C32]/40 bg-[#DFF5DA] text-[#144C32] hover:bg-[#CDECC6]"
+                    >
+                      <Sparkle size={14} weight="duotone" aria-hidden="true" />
+                      <span>
+                        {summaryBusy ? "Memoles..." : `Poles AI (${targetLang.toUpperCase()})`}
+                      </span>
+                    </Button>
+                  ) : null}
                   <Button
                     type="button"
                     variant="ghost"
@@ -507,11 +538,37 @@ export const BulletRewriter = () => {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                <div
+                  role="group"
+                  aria-label="Bahasa hasil polesan AI"
+                  title="Bahasa keluaran saat memoles dengan AI atau aksi cepat"
+                  className="inline-flex rounded-lg border border-[#D9CEBC] bg-white p-0.5 text-[11px] font-bold"
+                >
+                  {(["auto", "id", "en"] as CvLanguage[]).map((langOpt) => {
+                    const active = cvLanguage === langOpt;
+                    return (
+                      <button
+                        key={langOpt}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setCvLanguage(langOpt)}
+                        className={`min-h-[36px] rounded-md px-2.5 transition-colors cursor-pointer ${
+                          active
+                            ? "bg-[#1F6B57] text-white"
+                            : "text-[#4E3E36] hover:bg-[#FAF5E8] hover:text-[#251813]"
+                        }`}
+                      >
+                        {langOpt === "auto" ? `Asli (${targetLang.toUpperCase()})` : langOpt.toUpperCase()}
+                      </button>
+                    );
+                  })}
+                </div>
+
                 <button
                   type="button"
                   onClick={() => setExamplesOpen((prev) => !prev)}
                   aria-expanded={examplesOpen}
-                  className="inline-flex items-center gap-1 min-h-[38px] rounded-lg border border-[#D9CEBC] bg-white px-2.5 text-xs font-bold text-[#251813] hover:bg-[#FFF8DF]"
+                  className="inline-flex items-center gap-1 min-h-[38px] rounded-lg border border-[#D9CEBC] bg-white px-2.5 text-xs font-bold text-[#251813] hover:bg-[#FFF8DF] cursor-pointer"
                 >
                   <Lightbulb size={14} weight="duotone" className="text-[#4A3A2E]" aria-hidden="true" />
                   <span>Contoh Rumus</span>
@@ -543,7 +600,7 @@ export const BulletRewriter = () => {
                     className="min-h-[38px] text-xs gap-1.5"
                   >
                     <Sparkle size={14} weight="duotone" aria-hidden="true" />
-                    <span>{batchProgress || "Poles Semua dengan AI"}</span>
+                    <span>{batchProgress || `Poles Semua dengan AI (${targetLang.toUpperCase()})`}</span>
                   </Button>
                 ) : null}
               </div>
@@ -619,6 +676,13 @@ export const BulletRewriter = () => {
               .filter((kw) => !containsTermBoundary(normalizeForMatch(draft), kw))
               .slice(0, 3);
             const inventedOnCard = cardInventedWarning[record.id] ?? [];
+            const isQuickOpen = Boolean(openQuickCards[record.id]);
+            const quickSummaryParts = [
+              "Kata kerja",
+              ...(showMetricQuickAdd ? ["Slot angka"] : []),
+              ...(candidateKeywords.length > 0 ? [`${candidateKeywords.length} kata kunci`] : []),
+              ...(record.note ? ["Panduan"] : [])
+            ];
 
             return (
               <Reveal key={record.id} delay={Math.min(index, 4) * 35}>
@@ -689,86 +753,111 @@ export const BulletRewriter = () => {
                       </div>
                     </div>
 
-                    {/* Hybrid Quick Actions Row */}
-                    <div className="rounded-xl border border-[#EFE7D6] bg-[#FFFDF8] p-3 grid gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#4E3E36] mr-1">
-                          <Lightning size={13} weight="duotone" aria-hidden="true" />
-                          <span>Aksi cepat:</span>
+                    {/* Collapsible Quick Actions & Guides (Default Collapsed) */}
+                    <div className="rounded-xl border border-[#EFE7D6] bg-[#FFFDF8]">
+                      <button
+                        type="button"
+                        aria-expanded={isQuickOpen}
+                        onClick={() =>
+                          setOpenQuickCards((prev) => ({ ...prev, [record.id]: !isQuickOpen }))
+                        }
+                        className="flex min-h-[42px] w-full items-center justify-between gap-2 px-3 py-2 text-left rounded-xl hover:bg-[#FAF5E8] transition-colors cursor-pointer"
+                      >
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#251813]">
+                          <Lightning size={14} weight="duotone" className="text-[#4E3E36]" aria-hidden="true" />
+                          <span>Aksi cepat &amp; panduan</span>
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => handleQuickActionVerb(record)}
-                          className="inline-flex items-center gap-1 min-h-[36px] rounded-lg border border-[#D9CEBC] bg-white px-2.5 text-xs font-bold text-[#251813] hover:bg-[#FFF0A8] transition-colors"
-                        >
-                          <ArrowsClockwise size={13} weight="bold" aria-hidden="true" />
-                          <span>Ganti Kata Kerja</span>
-                        </button>
-
-                        {showMetricQuickAdd ? (
-                          <button
-                            type="button"
-                            onClick={() => handleQuickAddMetricSlot(record)}
-                            className="inline-flex items-center gap-1 min-h-[36px] rounded-lg border border-[#D9CEBC] bg-white px-2.5 text-xs font-bold text-[#251813] hover:bg-[#FFF0A8] transition-colors"
-                          >
-                            <PlusCircle size={13} weight="duotone" aria-hidden="true" />
-                            <span>Tambah Angka</span>
-                          </button>
-                        ) : null}
-
-                        <button
-                          type="button"
-                          disabled={Boolean(aiLoading[record.id])}
-                          onClick={() => handleAiRewrite(record)}
-                          className={`inline-flex items-center gap-1 min-h-[36px] rounded-lg border px-2.5 text-xs font-bold transition-colors ${
-                            activeLocalConfig
-                              ? "border-[#144C32]/40 bg-[#DFF5DA] text-[#144C32] hover:bg-[#CDECC6]"
-                              : "border-[#D9CEBC] bg-[#FAF5E8] text-[#4E3E36] hover:bg-[#FFF0A8]"
-                          }`}
-                        >
-                          <Sparkle size={13} weight="duotone" aria-hidden="true" />
-                          <span>
-                            {aiLoading[record.id] ? "Memoles AI..." : "Poles AI"}
+                        <span className="inline-flex items-center gap-2 text-[11px] font-semibold text-[#59483F] min-w-0">
+                          <span className="hidden sm:inline truncate">
+                            {quickSummaryParts.join(" · ")}
                           </span>
-                        </button>
-                      </div>
+                          <CaretDown
+                            size={13}
+                            weight="bold"
+                            className={`shrink-0 transition-transform duration-150 ${
+                              isQuickOpen ? "rotate-180" : ""
+                            }`}
+                            aria-hidden="true"
+                          />
+                        </span>
+                      </button>
 
-                      {candidateKeywords.length > 0 ? (
-                        <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#EFE7D6]">
-                          <span className="text-[11px] font-semibold text-[#59483F] mr-1">Tonjolkan keahlianmu yang cocok:</span>
-                          {candidateKeywords.map((kw) => (
-                            <button
-                              key={kw}
-                              type="button"
-                              onClick={() => handleQuickInsertKeyword(record, kw)}
-                              className="min-h-[32px] rounded-md border border-[#94D1DF] bg-[#ECF9FC] px-2 py-0.5 text-[11px] font-bold text-[#124959] hover:bg-[#D6F3FA] transition-colors"
-                            >
-                              + {kw}
-                            </button>
-                          ))}
-                        </div>
-                      ) : null}
-                    </div>
+                      <AnimatePresence initial={false}>
+                        {isQuickOpen ? (
+                          <motion.div
+                            key={`quick-${record.id}`}
+                            initial={{ opacity: 0, height: 0 }}
+                            animate={{ opacity: 1, height: "auto" }}
+                            exit={{ opacity: 0, height: 0 }}
+                            transition={{ duration: 0.18 }}
+                            className="overflow-hidden"
+                          >
+                            <div className="border-t border-[#EFE7D6] p-3 grid gap-2.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleQuickActionVerb(record)}
+                                  className="inline-flex items-center gap-1 min-h-[38px] rounded-lg border border-[#D9CEBC] bg-white px-2.5 text-xs font-bold text-[#251813] hover:bg-[#FFF0A8] transition-colors cursor-pointer"
+                                >
+                                  <ArrowsClockwise size={13} weight="bold" aria-hidden="true" />
+                                  <span>Ganti Kata Kerja</span>
+                                </button>
 
-                    {record.note ? (
-                      <p className="rounded-xl border border-dashed border-[#C2B49E] bg-[#FFFDF8] p-3 text-xs sm:text-[13px] leading-relaxed text-[#4E3E36]">
-                        <span className="font-bold text-[#251813]">Panduan jujur: </span>
-                        {record.note}
-                      </p>
-                    ) : null}
+                                {showMetricQuickAdd ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleQuickAddMetricSlot(record)}
+                                    className="inline-flex items-center gap-1 min-h-[38px] rounded-lg border border-[#D9CEBC] bg-white px-2.5 text-xs font-bold text-[#251813] hover:bg-[#FFF0A8] transition-colors cursor-pointer"
+                                  >
+                                    <PlusCircle size={13} weight="duotone" aria-hidden="true" />
+                                    <span>Tambah Angka</span>
+                                  </button>
+                                ) : null}
+                              </div>
 
-                    {/* Detected keywords */}
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-xs font-semibold text-[#59483F] mr-1">Kata kunci terbaca:</span>
-                      {record.keywordsUsed.length ? (
-                        record.keywordsUsed.map((keyword) => (
-                          <Tag key={keyword} tone="match">
-                            {keyword}
-                          </Tag>
-                        ))
-                      ) : (
-                        <Tag tone="neutral">Perbaikan struktur kalimat</Tag>
-                      )}
+                              {candidateKeywords.length > 0 ? (
+                                <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-[#EFE7D6]">
+                                  <span className="text-[11px] font-semibold text-[#59483F] mr-1">
+                                    Tonjolkan keahlianmu yang cocok:
+                                  </span>
+                                  {candidateKeywords.map((kw) => (
+                                    <button
+                                      key={kw}
+                                      type="button"
+                                      onClick={() => handleQuickInsertKeyword(record, kw)}
+                                      className="min-h-[34px] rounded-md border border-[#94D1DF] bg-[#ECF9FC] px-2 py-0.5 text-[11px] font-bold text-[#124959] hover:bg-[#D6F3FA] transition-colors cursor-pointer"
+                                    >
+                                      + {kw}
+                                    </button>
+                                  ))}
+                                </div>
+                              ) : null}
+
+                              {record.note ? (
+                                <p className="rounded-lg border border-dashed border-[#C2B49E] bg-white p-2.5 text-xs leading-relaxed text-[#4E3E36]">
+                                  <span className="font-bold text-[#251813]">Panduan jujur: </span>
+                                  {record.note}
+                                </p>
+                              ) : null}
+
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-xs font-semibold text-[#59483F] mr-1">
+                                  Kata kunci terbaca:
+                                </span>
+                                {record.keywordsUsed.length ? (
+                                  record.keywordsUsed.map((keyword) => (
+                                    <Tag key={keyword} tone="match">
+                                      {keyword}
+                                    </Tag>
+                                  ))
+                                ) : (
+                                  <Tag tone="neutral">Perbaikan struktur kalimat</Tag>
+                                )}
+                              </div>
+                            </div>
+                          </motion.div>
+                        ) : null}
+                      </AnimatePresence>
                     </div>
 
                     {inventedOnCard.length > 0 ? (
@@ -789,7 +878,7 @@ export const BulletRewriter = () => {
                       </p>
                     ) : null}
 
-                    {/* Apply / Restore Footer */}
+                    {/* Apply / AI Polish / Restore Footer */}
                     <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#D9CEBC]">
                       <Button
                         type="button"
@@ -799,6 +888,25 @@ export const BulletRewriter = () => {
                       >
                         <CheckCircle size={16} weight="duotone" aria-hidden="true" />
                         <span>{hasPendingChange ? "Terapkan ke CV" : "Tersimpan di CV"}</span>
+                      </Button>
+
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={Boolean(aiLoading[record.id])}
+                        onClick={() => handleAiRewrite(record)}
+                        className={`gap-1.5 ${
+                          activeLocalConfig
+                            ? "border-[#144C32]/40 bg-[#DFF5DA] text-[#144C32] hover:bg-[#CDECC6]"
+                            : ""
+                        }`}
+                      >
+                        <Sparkle size={15} weight="duotone" aria-hidden="true" />
+                        <span>
+                          {aiLoading[record.id]
+                            ? "Memoles AI..."
+                            : `Poles AI (${targetLang.toUpperCase()})`}
+                        </span>
                       </Button>
 
                       {canRestore ? (

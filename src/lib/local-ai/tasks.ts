@@ -6,11 +6,17 @@ import {
   type CondenseTargetPages
 } from "@/lib/ats/condenser";
 import { findInventedSkills } from "@/lib/ats/hygiene";
+import { detectLanguage } from "@/lib/ats/normalizer";
 import { translateProfileDeterministic } from "@/lib/ats/translator";
 import { runLocalChatCompletion, type ActiveLocalAiConfig } from "@/lib/local-ai/engine";
 
 const isGetQueryConfig = (config: ActiveLocalAiConfig): boolean =>
   config.mode === "rest_api" && config.format === "get_query";
+
+const isWrongOutputLanguage = (text: string, targetLang: "id" | "en"): boolean => {
+  const detected = detectLanguage(text);
+  return (targetLang === "id" && detected === "en") || (targetLang === "en" && detected === "id");
+};
 
 const PREAMBLE_KEYWORD_RE =
   /\b(?:here(?:'s| is)|below is|sure|certainly|of course|rewritten|improved|updated|tailored|translated|translation|summary|bullet|output|result|ats english|bahasa indonesia|berikut|tentu|baik|hasil|ringkasan|terjemahan|versi)\b/i;
@@ -122,6 +128,10 @@ export const rewriteBulletWithLocalAi = async (
   const kwText = verified.length ? verified.join(", ") : "-";
   const forbiddenText = forbidden.length ? forbidden.join(", ") : "";
   const langLabel = params.targetLang === "en" ? "ATS English" : "Bahasa Indonesia formal ATS";
+  const strictLanguageRule =
+    params.targetLang === "en"
+      ? "Write the entire rewritten sentence STRICTLY in natural professional ATS English, even if the Original Bullet or job description is written in Indonesian. Keep technical/tool names intact."
+      : "Tulis SELURUH kalimat hasil perbaikan dalam Bahasa Indonesia formal standar ATS, meskipun poin asli atau deskripsi lowongan berbahasa Inggris. Pertahankan istilah teknis/alat kerja apa adanya.";
   const actionRule =
     params.targetLang === "en"
       ? "Start with a strong English past/present ATS action verb (e.g. Developed, Built, Engineered, Coordinated, Analyzed)."
@@ -129,16 +139,18 @@ export const rewriteBulletWithLocalAi = async (
 
   const compactMode = isGetQueryConfig(config);
   const systemPrompt = compactMode
-    ? `Rewrite ONE CV bullet in ${langLabel} (Action + Tools + Result). ONLY use skills from Original Bullet or Verified Candidate Skills. NEVER mention FORBIDDEN skills or invent metrics/tools. ${actionRule} Return ONLY ONE plain sentence. NO intro like 'Here is...'.`
-    : `You are a strict, honest ATS Resume Coach. Rewrite ONE resume bullet point in ${langLabel} using Google XYZ/STAR structure (Action + Context/Tools + Outcome).
+    ? `Rewrite ONE CV bullet strictly in ${langLabel} (Action + Tools + Result). ${strictLanguageRule} ONLY use skills from Original Bullet or Verified Candidate Skills. NEVER mention FORBIDDEN skills or invent metrics/tools. ${actionRule} Return ONLY ONE plain sentence. NO intro like 'Here is...'.`
+    : `You are a strict, honest ATS Resume Coach. Rewrite ONE resume bullet point strictly in ${langLabel} using Google XYZ/STAR structure (Action + Context/Tools + Outcome).
 STRICT RULES:
-1. NEVER invent numbers, percentages, metrics, tools, or achievements not stated in the original bullet.
-2. Only emphasize Verified Candidate Skills if they accurately describe what is already in the original bullet.
-3. NEVER mention, add, or imply any skill listed under FORBIDDEN / UNOWNED SKILLS.
-4. ${actionRule}
-5. Return ONLY ONE plain single-line bullet sentence without bullet symbol, quotes, explanation, or intro/preamble like 'Here is...'.`;
+1. ${strictLanguageRule}
+2. NEVER invent numbers, percentages, metrics, tools, or achievements not stated in the original bullet.
+3. Only emphasize Verified Candidate Skills if they accurately describe what is already in the original bullet.
+4. NEVER mention, add, or imply any skill listed under FORBIDDEN / UNOWNED SKILLS.
+5. ${actionRule}
+6. Return ONLY ONE plain single-line bullet sentence without bullet symbol, quotes, explanation, or intro/preamble like 'Here is...'.`;
 
-  const userPrompt = `Target Role: ${params.jobTitle || "General Role"}
+  const userPrompt = `Required Output Language: ${langLabel}
+Target Role: ${params.jobTitle || "General Role"}
 Verified Candidate Skills (already in CV; emphasize only if relevant to this bullet): ${kwText}${
     forbiddenText
       ? `\nFORBIDDEN / UNOWNED SKILLS (candidate does NOT know these; NEVER mention, add, or imply them): ${forbiddenText}`
@@ -173,7 +185,7 @@ Original Bullet: ${params.bullet}`;
             role: "user",
             content: `${userPrompt}\nCORRECTION: Your previous draft wrongly mentioned unowned skills (${inventedSkills.join(
               ", "
-            )}). Rewrite again using ONLY skills and facts from the Original Bullet, and NEVER mention ${inventedSkills.join(
+            )}). Rewrite again strictly in ${langLabel} using ONLY skills and facts from the Original Bullet, and NEVER mention ${inventedSkills.join(
               ", "
             )}.`
           }
@@ -187,6 +199,29 @@ Original Bullet: ${params.bullet}`;
       }
     } catch {
       // Tetap tampilkan peringatan jujur jika percobaan ulang gagal
+    }
+  }
+
+  if (isWrongOutputLanguage(cleaned, params.targetLang)) {
+    try {
+      const langRetryRaw = await runLocalChatCompletion(
+        config,
+        [
+          { role: "system", content: systemPrompt },
+          {
+            role: "user",
+            content: `${userPrompt}\nLANGUAGE CORRECTION: Your previous output ("${cleaned}") was NOT written in ${langLabel}. Rewrite the exact same factual meaning STRICTLY in ${langLabel} without inventing any new skills or numbers.`
+          }
+        ],
+        { temperature: 0.12, maxTokens: 160 }
+      );
+      const langRetryCleaned = cleanAiSingleLineOutput(langRetryRaw);
+      if (langRetryCleaned && langRetryCleaned.length >= 10 && !isWrongOutputLanguage(langRetryCleaned, params.targetLang)) {
+        cleaned = langRetryCleaned;
+        inventedSkills = findInventedSkills(params.bullet, cleaned, forbidden);
+      }
+    } catch {
+      // Abaikan jika percobaan ulang bahasa gagal
     }
   }
 
@@ -218,14 +253,20 @@ export const tailorSummaryWithLocalAi = async (
   const forbidden = params.forbiddenSkills ?? [];
   const forbiddenText = forbidden.length ? forbidden.join(", ") : "";
   const langLabel = params.targetLang === "en" ? "ATS English" : "Bahasa Indonesia formal ATS";
-  const systemPrompt = `You are an expert ATS Resume Writer. Tailor the candidate's existing profile summary to emphasize relevant real strengths for the target role in ${langLabel}.
+  const strictLanguageRule =
+    params.targetLang === "en"
+      ? "Write the entire tailored summary STRICTLY in natural professional ATS English, even if the Original Summary is written in Indonesian. Keep technical/tool names intact."
+      : "Tulis SELURUH paragraf ringkasan dalam Bahasa Indonesia formal standar ATS, meskipun Ringkasan Asli berbahasa Inggris. Pertahankan nama keahlian/alat teknis apa adanya.";
+  const systemPrompt = `You are an expert ATS Resume Writer. Tailor the candidate's existing profile summary to emphasize relevant real strengths for the target role strictly in ${langLabel}.
 STRICT RULES:
-1. Keep 2 to 4 concise sentences without first-person pronouns ("I", "Saya", "Aku").
-2. NEVER fabricate years of experience, companies, GPA, tools, or metrics not already present in the original summary or matched facts.
-3. NEVER mention, add, or claim any skill listed under FORBIDDEN / UNOWNED SKILLS.
-4. Return ONLY the rewritten summary paragraph, with NO quotes, NO prefix labels, and NO intro/preamble like 'Here is...'.`;
+1. ${strictLanguageRule}
+2. Keep 2 to 4 concise sentences without first-person pronouns ("I", "Saya", "Aku").
+3. NEVER fabricate years of experience, companies, GPA, tools, or metrics not already present in the original summary or matched facts.
+4. NEVER mention, add, or claim any skill listed under FORBIDDEN / UNOWNED SKILLS.
+5. Return ONLY the rewritten summary paragraph, with NO quotes, NO prefix labels, and NO intro/preamble like 'Here is...'.`;
 
-  const userPrompt = `Target Role: ${params.jobTitle || "-"} ${params.companyName ? `at ${params.companyName}` : ""}
+  const userPrompt = `Required Output Language: ${langLabel}
+Target Role: ${params.jobTitle || "-"} ${params.companyName ? `at ${params.companyName}` : ""}
 Verified Matching Qualifications on Candidate CV: ${params.matchedKeywords.slice(0, 10).join(", ") || "-"}${
     forbiddenText ? `\nFORBIDDEN / UNOWNED SKILLS (NEVER mention or claim): ${forbiddenText}` : ""
   }
@@ -257,7 +298,7 @@ Original Summary: ${params.summary}`;
             role: "user",
             content: `${userPrompt}\nCORRECTION: Your previous draft wrongly claimed unowned skills (${inventedSkills.join(
               ", "
-            )}). Rewrite again using ONLY real strengths from Original Summary and Verified Matching Qualifications, and NEVER mention ${inventedSkills.join(
+            )}). Rewrite again strictly in ${langLabel} using ONLY real strengths from Original Summary and Verified Matching Qualifications, and NEVER mention ${inventedSkills.join(
               ", "
             )}.`
           }
@@ -271,6 +312,29 @@ Original Summary: ${params.summary}`;
       }
     } catch {
       // Tetap kembalikan peringatan jika percobaan ulang gagal
+    }
+  }
+
+  if (isWrongOutputLanguage(cleaned, params.targetLang)) {
+    try {
+      const langRetryRaw = await runLocalChatCompletion(
+        config,
+        [
+          { role: "system", content: systemPrompt },
+          {
+            role: "user",
+            content: `${userPrompt}\nLANGUAGE CORRECTION: Your previous output was NOT written in ${langLabel}. Rewrite the exact same factual summary STRICTLY in ${langLabel} without inventing any new skills or numbers.`
+          }
+        ],
+        { temperature: 0.12, maxTokens: 260 }
+      );
+      const langRetryCleaned = cleanAiParagraphOutput(langRetryRaw);
+      if (langRetryCleaned && langRetryCleaned.length >= 25 && !isWrongOutputLanguage(langRetryCleaned, params.targetLang)) {
+        cleaned = langRetryCleaned;
+        inventedSkills = findInventedSkills(params.summary, cleaned, forbidden);
+      }
+    } catch {
+      // Abaikan jika percobaan ulang bahasa gagal
     }
   }
 

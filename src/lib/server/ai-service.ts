@@ -206,19 +206,25 @@ export const rewriteBulletPoint = async (
   bullet: string,
   role?: string,
   jobTitle?: string,
-  targetKeywords?: string[]
+  targetKeywords?: string[],
+  targetLang: "id" | "en" = "id"
 ): Promise<AiRewriteResult> => {
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
   const openRouterKey = process.env.OPENROUTER_API_KEY?.trim();
 
   if (geminiKey || openRouterKey) {
+    const langDirective =
+      targetLang === "en"
+        ? "Bahasa output WAJIB: ATS English (Inggris profesional formal). Mulai dengan kata kerja aksi lampau/aktif Bahasa Inggris (Developed, Built, Engineered, Coordinated, Analyzed)."
+        : "Bahasa output WAJIB: Bahasa Indonesia formal standar ATS. Mulai dengan kata kerja aktif Bahasa Indonesia (Merancang, Mengembangkan, Membangun, Mengelola, Mengoptimalkan).";
+
     const prompt = `Anda adalah pakar penulisan resume profesional untuk fresh graduate maupun kandidat berpengalaman di Indonesia.
 Tugas: Susun ulang poin pengalaman/proyek/organisasi berikut memakai formula Google XYZ / STAR.
 
 ATURAN ANTI-HALUSINASI (WAJIB):
 1. DILARANG mengarang angka, metrik, alat baru, atau pencapaian yang tidak tertulis di kalimat asli.
 2. Jika kalimat asli tidak punya angka, jangan mengarang angka. Berikan saran kalimat aktif yang kuat lalu tulis catatan agar pengguna melengkapi angka jika datanya memang ada.
-3. Mulai dengan kata kerja aksi aktif yang kuat dan hapus pembuka pasif seperti "Bertanggung jawab untuk" atau "Membantu dalam".
+3. ${langDirective} Hapus pembuka pasif seperti "Bertanggung jawab untuk" atau "Responsible for".
 4. Konteks peran: "${role || jobTitle || "Pelamar"}".
 5. Kata kunci relevan yang bisa dipertahankan jika memang sesuai: ${(targetKeywords ?? []).join(", ") || "sesuai kalimat asli"}.
 

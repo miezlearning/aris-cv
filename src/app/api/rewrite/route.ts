@@ -65,7 +65,8 @@ export async function POST(request: Request) {
       validation.data.bullet,
       validation.data.role,
       validation.data.jobTitle,
-      validation.data.targetKeywords
+      validation.data.targetKeywords,
+      validation.data.targetLang
     );
     return apiSuccessResponse(result, 200, rateLimitHeaders);
   } catch (error) {

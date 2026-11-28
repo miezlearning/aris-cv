@@ -257,6 +257,7 @@ export type CleanRewritePayload = {
   role?: string;
   jobTitle?: string;
   targetKeywords?: string[];
+  targetLang?: "id" | "en";
 };
 
 export const validateRewriteRequest = (raw: unknown): ValidationResult<CleanRewritePayload> => {
@@ -279,6 +280,8 @@ export const validateRewriteRequest = (raw: unknown): ValidationResult<CleanRewr
   const targetKeywords = Array.isArray(payload.targetKeywords)
     ? payload.targetKeywords.slice(0, 10).map((kw) => sanitizeString(kw, 60)).filter(Boolean)
     : undefined;
+  const rawLang = sanitizeString(payload.targetLang, 10).toLowerCase();
+  const targetLang: "id" | "en" = rawLang === "en" ? "en" : "id";
 
   return {
     success: true,
@@ -286,7 +289,8 @@ export const validateRewriteRequest = (raw: unknown): ValidationResult<CleanRewr
       bullet,
       role,
       jobTitle,
-      targetKeywords
+      targetKeywords,
+      targetLang
     }
   };
 };
