@@ -10,7 +10,7 @@ import type {
   WorkType
 } from "@/types/resume";
 import { createId, emptyResumeProfile } from "@/lib/defaults";
-import { sortWorkExperienceDesc } from "@/lib/chronology";
+import { formatPeriodRange, sortWorkExperienceDesc } from "@/lib/chronology";
 import { unique } from "@/lib/text";
 
 export type LinkedInImportStats = {
@@ -427,14 +427,19 @@ export const parseLinkedInCsvArchive = (
       const role = readCell(row, ["Role", "Title"]);
       if (!organization && !role) return null;
       const start = readCell(row, ["Started On", "Start Date"]);
-      const end = readCell(row, ["Finished On", "End Date"]);
+      const rawEnd = readCell(row, ["Finished On", "End Date"]);
+      const isCurrent = Boolean(start && !rawEnd);
+      const end = isCurrent ? "Present" : rawEnd;
       const desc = readCell(row, ["Description"]);
       const cause = readCell(row, ["Cause"]);
       return {
         id: createId(),
         organization,
         role: role || cause || "Volunteer",
-        period: [start, end || (start ? "Present" : "")].filter(Boolean).join(" - "),
+        period: formatPeriodRange(start, end, isCurrent),
+        startDate: start,
+        endDate: end,
+        isCurrent,
         bulletPoints: splitDescriptionToBullets(desc)
       };
     })
@@ -940,7 +945,10 @@ const parseLinkedInOrganizationLines = (lines: string[]): OrganizationItem[] => 
     id: createId(),
     organization: e.company,
     role: e.role,
-    period: [e.startDate, e.endDate].filter(Boolean).join(" - "),
+    period: formatPeriodRange(e.startDate, e.endDate, e.isCurrent),
+    startDate: e.startDate,
+    endDate: e.endDate,
+    isCurrent: e.isCurrent,
     bulletPoints: e.bulletPoints
   }));
 };

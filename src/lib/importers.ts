@@ -11,7 +11,7 @@ import type {
   WorkType
 } from "@/types/resume";
 import { createId, emptyResumeProfile } from "@/lib/defaults";
-import { sortWorkExperienceDesc } from "@/lib/chronology";
+import { formatPeriodRange, resolveOrganizationDates, sortWorkExperienceDesc } from "@/lib/chronology";
 import {
   looksLikeLinkedInText,
   mergeResumeProfiles,
@@ -202,13 +202,19 @@ const normalizeProfile = (input: Partial<ResumeProfile>): ResumeProfile => {
         }))
       : [],
     organizations: input.organizations?.length
-      ? input.organizations.map((item) => ({
-          id: item.id ?? createId(),
-          organization: item.organization ?? "",
-          role: item.role ?? "",
-          period: item.period ?? "",
-          bulletPoints: item.bulletPoints?.length ? item.bulletPoints : [""]
-        }))
+      ? input.organizations.map((item) => {
+          const resolved = resolveOrganizationDates(item);
+          return {
+            id: item.id ?? createId(),
+            organization: item.organization ?? "",
+            role: item.role ?? "",
+            period: item.period || formatPeriodRange(resolved.startDate, resolved.endDate, resolved.isCurrent),
+            startDate: resolved.startDate,
+            endDate: resolved.endDate,
+            isCurrent: resolved.isCurrent,
+            bulletPoints: item.bulletPoints?.length ? item.bulletPoints : [""]
+          };
+        })
       : [],
     certificationItems: input.certificationItems?.length ? input.certificationItems : [],
     skills: {
@@ -260,13 +266,21 @@ const fromJsonResume = (json: Record<string, any>): ResumeProfile => {
   const organizations =
     Array.isArray(json.volunteer) && json.volunteer.length
       ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        json.volunteer.map((item: any) => ({
-          id: createId(),
-          organization: item.organization ?? "",
-          role: item.position ?? "",
-          period: [item.startDate, item.endDate].filter(Boolean).join(" - "),
-          bulletPoints: item.highlights?.length ? item.highlights : [item.summary ?? ""].filter(Boolean)
-        }))
+        json.volunteer.map((item: any) => {
+          const startDate = item.startDate ? toMonthYear(item.startDate) : "";
+          const isCurrent = Boolean(item.startDate && !item.endDate);
+          const endDate = item.endDate ? toMonthYear(item.endDate) : isCurrent ? "Present" : "";
+          return {
+            id: createId(),
+            organization: item.organization ?? "",
+            role: item.position ?? "",
+            period: formatPeriodRange(startDate, endDate, isCurrent),
+            startDate,
+            endDate,
+            isCurrent,
+            bulletPoints: item.highlights?.length ? item.highlights : [item.summary ?? ""].filter(Boolean)
+          };
+        })
       : [];
 
   const certificationItems =
@@ -741,6 +755,9 @@ const parseOrganizationsSection = (lines: string[]): OrganizationItem[] => {
         role,
         organization,
         period: dateInfo?.period ?? "",
+        startDate: dateInfo?.startDate ?? "",
+        endDate: dateInfo?.endDate ?? "",
+        isCurrent: dateInfo?.isCurrent ?? false,
         bulletPoints: []
       };
       continue;

@@ -1,9 +1,10 @@
-import type { ResumeProfile, WorkExperience } from "@/types/resume";
+import type { OrganizationItem, ResumeProfile } from "@/types/resume";
 import { containsTermBoundary, getRelatedTerms, normalizeForMatch } from "@/lib/ats/synonyms";
 import {
   isPresentToken,
   isWorkExperienceChronological,
-  parseDatePoint
+  parseDatePoint,
+  resolveOrganizationDates
 } from "@/lib/chronology";
 
 const PLACEHOLDER_RE =
@@ -46,13 +47,17 @@ export const hasFirstPersonPronoun = (text?: string): boolean => {
 };
 
 export const hasInvertedWorkDateRange = (
-  item: Pick<WorkExperience, "startDate" | "endDate" | "isCurrent">
+  item: { startDate?: string; endDate?: string; isCurrent?: boolean }
 ): boolean => {
   if (item.isCurrent || isPresentToken(item.endDate)) return false;
   const start = parseDatePoint(item.startDate, "start");
   const end = parseDatePoint(item.endDate, "end");
   return Boolean(start !== null && end !== null && end < start);
 };
+
+export const hasInvertedOrganizationDateRange = (
+  item: Pick<OrganizationItem, "period" | "startDate" | "endDate" | "isCurrent">
+): boolean => hasInvertedWorkDateRange(resolveOrganizationDates(item));
 
 export const isValidEmailFormat = (email?: string): boolean => {
   const clean = (email ?? "").trim();
@@ -127,6 +132,15 @@ export const collectPreExportAtsWarnings = (resume: ResumeProfile): PreExportWar
       id: "inverted-work-dates",
       severity: "error",
       message: "Ada pengalaman kerja dengan tanggal selesai lebih awal daripada tanggal mulai.",
+      actionKind: "goto_editor"
+    });
+  }
+
+  if ((resume.organizations ?? []).some(hasInvertedOrganizationDateRange)) {
+    warnings.push({
+      id: "inverted-org-dates",
+      severity: "error",
+      message: "Ada pengalaman organisasi dengan tanggal selesai lebih awal daripada tanggal mulai.",
       actionKind: "goto_editor"
     });
   }

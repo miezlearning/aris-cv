@@ -12,6 +12,7 @@ import type {
   WorkExperience
 } from "@/types/resume";
 import { sanitizeString } from "@/lib/server/security";
+import { formatPeriodRange, resolveOrganizationDates } from "@/lib/chronology";
 
 export type ValidationError = {
   field: string;
@@ -158,11 +159,23 @@ export const validateAnalyzeRequest = (raw: unknown): ValidationResult<{ resume:
   const rawOrgs = Array.isArray(rawResume.organizations) ? rawResume.organizations.slice(0, 15) : [];
   const cleanOrganizations: OrganizationItem[] = rawOrgs.map((orgItem, idx) => {
     const item = (orgItem && typeof orgItem === "object" ? orgItem : {}) as Record<string, unknown>;
+    const rawPeriod = sanitizeString(item.period, 60);
+    const hasExplicitDates =
+      item.startDate !== undefined || item.endDate !== undefined || item.isCurrent !== undefined;
+    const resolved = resolveOrganizationDates({
+      period: rawPeriod,
+      startDate: hasExplicitDates ? sanitizeString(item.startDate, 30) : undefined,
+      endDate: hasExplicitDates ? sanitizeString(item.endDate, 30) : undefined,
+      isCurrent: hasExplicitDates ? Boolean(item.isCurrent) : undefined
+    });
     return {
       id: sanitizeString(item.id, 50) || `org-${idx + 1}`,
       organization: sanitizeString(item.organization, 160),
       role: sanitizeString(item.role, 120),
-      period: sanitizeString(item.period, 60),
+      period: rawPeriod || formatPeriodRange(resolved.startDate, resolved.endDate, resolved.isCurrent),
+      startDate: resolved.startDate,
+      endDate: resolved.endDate,
+      isCurrent: resolved.isCurrent,
       bulletPoints: Array.isArray(item.bulletPoints)
         ? item.bulletPoints.slice(0, 12).map((b) => sanitizeString(b, 1000)).filter(Boolean)
         : []
