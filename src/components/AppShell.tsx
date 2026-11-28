@@ -1,9 +1,13 @@
 "use client";
 
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { ArrowUUpLeft, FileText, X } from "@phosphor-icons/react";
 import { Header } from "@/components/Header";
+import { computeProfileContentHash } from "@/lib/ats/translator";
+import { runProfileTranslation } from "@/lib/client-ai-actions";
+import { resolveActiveAiConfig } from "@/lib/local-ai/engine";
+import { resolveCvLanguage } from "@/lib/resume-document";
 import { useCvStore } from "@/lib/store";
 import { CvPreview } from "@/components/CvPreview";
 import { Button } from "@/components/ui";
@@ -15,6 +19,117 @@ export function AppShell({ children }: { children: ReactNode }) {
   const redoResume = useCvStore((state) => state.redoResume);
   const undoToast = useCvStore((state) => state.undoToast);
   const dismissUndoToast = useCvStore((state) => state.dismissUndoToast);
+
+  const hydrated = useCvStore((state) => state.hydrated);
+  const resumeProfile = useCvStore((state) => state.resumeProfile);
+  const cvLanguage = useCvStore((state) => state.cvLanguage);
+  const autoTranslateContent = useCvStore((state) => state.autoTranslateContent);
+  const aiTranslatedProfiles = useCvStore((state) => state.aiTranslatedProfiles);
+  const setAiTranslatedProfile = useCvStore((state) => state.setAiTranslatedProfile);
+  const setTranslationRuntime = useCvStore((state) => state.setTranslationRuntime);
+
+  const aiEnabled = useCvStore((state) => state.aiEnabled);
+  const localAiMode = useCvStore((state) => state.localAiMode);
+  const localAiStatus = useCvStore((state) => state.localAiStatus);
+  const webLlmModelId = useCvStore((state) => state.webLlmModelId);
+  const localServerUrl = useCvStore((state) => state.localServerUrl);
+  const localServerModel = useCvStore((state) => state.localServerModel);
+  const restApiFormat = useCvStore((state) => state.restApiFormat);
+  const restApiUrl = useCvStore((state) => state.restApiUrl);
+  const restApiModel = useCvStore((state) => state.restApiModel);
+  const restApiKey = useCvStore((state) => state.restApiKey);
+
+  const lastTranslationAttemptRef = useRef<string>("");
+
+  useEffect(() => {
+    if (!hydrated || !autoTranslateContent || (cvLanguage !== "id" && cvLanguage !== "en")) {
+      return;
+    }
+
+    const hasContent = Boolean(
+      resumeProfile.summary.trim() ||
+        resumeProfile.contact.headline?.trim() ||
+        resumeProfile.workExperience.length > 0 ||
+        resumeProfile.projects.length > 0 ||
+        resumeProfile.organizations.length > 0 ||
+        resumeProfile.education.some((e) => e.fieldOfStudy.trim() || e.thesisTitle?.trim())
+    );
+    if (!hasContent) return;
+
+    const targetLang = resolveCvLanguage(cvLanguage, undefined, resumeProfile);
+    const contentHash = computeProfileContentHash(resumeProfile);
+    const cached = aiTranslatedProfiles[targetLang];
+    if (cached && cached.sourceHash === contentHash) {
+      return;
+    }
+
+    const activeLocalConfig = resolveActiveAiConfig({
+      aiEnabled,
+      localAiStatus,
+      localAiMode,
+      webLlmModelId,
+      localServerUrl,
+      localServerModel,
+      restApiFormat,
+      restApiUrl,
+      restApiModel,
+      restApiKey
+    });
+
+    const attemptKey = `${targetLang}:${contentHash}:${activeLocalConfig?.modelId ?? "api"}`;
+    if (lastTranslationAttemptRef.current === attemptKey) {
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      lastTranslationAttemptRef.current = attemptKey;
+      setTranslationRuntime({ translationStatus: "translating", translationError: "" });
+      try {
+        const result = await runProfileTranslation({
+          resume: resumeProfile,
+          targetLang,
+          activeLocalConfig,
+          signal: controller.signal
+        });
+        if (controller.signal.aborted) return;
+        setAiTranslatedProfile(targetLang, result.profile, contentHash, result.providerLabel);
+        setTranslationRuntime({ translationStatus: "idle", translationError: "" });
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        setTranslationRuntime({
+          translationStatus: "error",
+          translationError:
+            err instanceof Error
+              ? err.message
+              : "Gagal terhubung ke layanan terjemahan. Memakai kamus lokal."
+        });
+      }
+    }, 600);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [
+    hydrated,
+    autoTranslateContent,
+    cvLanguage,
+    resumeProfile,
+    aiTranslatedProfiles,
+    aiEnabled,
+    localAiMode,
+    localAiStatus,
+    webLlmModelId,
+    localServerUrl,
+    localServerModel,
+    restApiFormat,
+    restApiUrl,
+    restApiModel,
+    restApiKey,
+    setAiTranslatedProfile,
+    setTranslationRuntime
+  ]);
 
   useEffect(() => {
     const handleGlobalUndoRedo = (event: KeyboardEvent) => {

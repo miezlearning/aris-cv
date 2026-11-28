@@ -19,7 +19,9 @@ import type {
 import { emptyAnalytics, emptyJobTarget, emptyResumeProfile, createId } from "@/lib/defaults";
 import { analyzeMatch } from "@/lib/ats/scorer";
 import {
+  formatPeriodRange,
   moveItemById,
+  resolveOrganizationDates,
   sortCertificationsDesc,
   sortEducationDesc,
   sortOrganizationsDesc,
@@ -109,6 +111,15 @@ type AppState = {
   updateTranslatedField: (lang: "id" | "en", path: TranslatedFieldPath, value: string) => void;
   preTranslationBackup: PreTranslationBackup | null;
   restorePreTranslationBackup: () => void;
+  translationStatus: "idle" | "translating" | "error";
+  translationError: string;
+  setTranslationRuntime: (
+    patch: Partial<{
+      translationStatus: "idle" | "translating" | "error";
+      translationError: string;
+    }>
+  ) => void;
+  applyCondensedProfile: (profile: ResumeProfile, label?: string) => void;
   addedGapTerms: string[];
   excludedGapTerms: string[];
   toggleExcludedGapTerm: (term: string) => void;
@@ -316,13 +327,19 @@ const migrateLegacyProfile = (raw?: Partial<ResumeProfile>): ResumeProfile => {
     : [];
 
   const organizations: OrganizationItem[] = Array.isArray(raw.organizations)
-    ? raw.organizations.map((item, idx) => ({
-        id: item.id || `org-${idx + 1}`,
-        organization: item.organization ?? "",
-        role: item.role ?? "",
-        period: item.period ?? "",
-        bulletPoints: Array.isArray(item.bulletPoints) && item.bulletPoints.length ? item.bulletPoints : [""]
-      }))
+    ? raw.organizations.map((item, idx) => {
+        const resolved = resolveOrganizationDates(item);
+        return {
+          id: item.id || `org-${idx + 1}`,
+          organization: item.organization ?? "",
+          role: item.role ?? "",
+          period: item.period || formatPeriodRange(resolved.startDate, resolved.endDate, resolved.isCurrent),
+          startDate: resolved.startDate,
+          endDate: resolved.endDate,
+          isCurrent: resolved.isCurrent,
+          bulletPoints: Array.isArray(item.bulletPoints) && item.bulletPoints.length ? item.bulletPoints : [""]
+        };
+      })
     : [];
 
   let certificationItems: CertificationItem[] = Array.isArray(raw.certificationItems) ? raw.certificationItems : [];
@@ -450,6 +467,15 @@ export const useCvStore = create<AppState>()(
       setAutoTranslateContent: (enabled) => set({ autoTranslateContent: enabled }),
       aiTranslatedProfiles: {},
       preTranslationBackup: null,
+      translationStatus: "idle",
+      translationError: "",
+      setTranslationRuntime: (patch) => set((state) => ({ ...state, ...patch })),
+      applyCondensedProfile: (profile, label = "Ringkas CV agar muat A4") => {
+        commitResumeChange(label, () => profile, {
+          showToast: true,
+          extraPatch: { aiTranslatedProfiles: {} }
+        });
+      },
       addedGapTerms: [],
       excludedGapTerms: [],
       toggleExcludedGapTerm: (term) => {
@@ -820,6 +846,9 @@ export const useCvStore = create<AppState>()(
               organization: "",
               role: "",
               period: "",
+              startDate: "",
+              endDate: "",
+              isCurrent: false,
               bulletPoints: [""]
             }
           ]
@@ -829,9 +858,33 @@ export const useCvStore = create<AppState>()(
           "Ubah detail organisasi",
           (curr) => ({
             ...curr,
-            organizations: curr.organizations.map((item) =>
-              item.id === id ? { ...item, ...patch } : item
-            )
+            organizations: curr.organizations.map((item) => {
+              if (item.id !== id) return item;
+              const touchesDateFields =
+                patch.startDate !== undefined ||
+                patch.endDate !== undefined ||
+                patch.isCurrent !== undefined;
+              const baseDates = resolveOrganizationDates(item);
+              const nextStart = patch.startDate ?? baseDates.startDate;
+              const nextIsCurrent = patch.isCurrent ?? baseDates.isCurrent;
+              const nextEnd =
+                patch.endDate !== undefined
+                  ? patch.endDate
+                  : nextIsCurrent
+                  ? "Present"
+                  : baseDates.endDate;
+              const nextPeriod = touchesDateFields
+                ? formatPeriodRange(nextStart, nextEnd, nextIsCurrent)
+                : patch.period ?? item.period;
+              return {
+                ...item,
+                ...patch,
+                startDate: nextStart,
+                endDate: nextEnd,
+                isCurrent: nextIsCurrent,
+                period: nextPeriod
+              };
+            })
           }),
           { coalesceKey: `org-${id}-${Object.keys(patch).sort().join(",")}` }
         ),
