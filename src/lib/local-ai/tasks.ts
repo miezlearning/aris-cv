@@ -1,4 +1,10 @@
 import type { ResumeProfile } from "@/types/resume";
+import {
+  condenseProfileDeterministic,
+  countChangedProseFields,
+  safeAcceptCondensedText,
+  type CondenseTargetPages
+} from "@/lib/ats/condenser";
 import { findInventedSkills } from "@/lib/ats/hygiene";
 import { translateProfileDeterministic } from "@/lib/ats/translator";
 import { runLocalChatCompletion, type ActiveLocalAiConfig } from "@/lib/local-ai/engine";
@@ -280,7 +286,7 @@ const translateTextWithModel = async (
   if (!clean) return text;
 
   const targetName = targetLang === "en" ? "natural, ATS-industry English" : "Bahasa Indonesia baku standar ATS";
-  const systemPrompt = `You are a professional ATS CV translator. Translate the input text to ${targetName}. Keep all technical terms (frameworks, programming languages, SQL, API, HTML, CSS), company/university names, numbers, and dates exact. Return ONLY the translated text without quotes, intro/preamble, or explanations.`;
+  const systemPrompt = `You are a professional ATS CV translator. The input may be in Indonesian, English, or mixed Indonesian-English. Translate ALL prose into fluent, natural ${targetName}. Keep all technical terms (frameworks, programming languages, SQL, API, HTML, CSS), company/university names, numbers, and dates exact. Return ONLY the translated text without quotes, intro/preamble, or explanations.`;
 
   const raw = await runLocalChatCompletion(
     config,
@@ -325,8 +331,8 @@ const translateIndexedChunk = async (
           {
             role: "system",
             content: compactMode
-              ? `Translate each [n] line to ${targetName}. Keep [0], [1] prefixes and technical terms/numbers exact. Return ONLY numbered lines.`
-              : `Translate each numbered CV entry to ${targetName}. Keep exact [0], [1], ... prefixes on separate lines. Preserve all proper organization/university names, technical stack names, numbers, and metrics. Return ONLY the numbered lines.`
+              ? `Input [n] lines may be ID, EN, or mixed ID-EN. Translate ALL prose to ${targetName}. Keep [0], [1] prefixes and technical terms/numbers exact. Return ONLY numbered lines.`
+              : `Input [n] entries may be Indonesian, English, or mixed Indonesian-English. Translate ALL prose in each entry to ${targetName}. Keep exact [0], [1], ... prefixes on separate lines. Preserve all proper company/university names, technical stack names, numbers, and metrics. Return ONLY the numbered lines.`
           },
           { role: "user", content: numberedInput }
         ],
@@ -495,6 +501,18 @@ export const translateProfileWithLocalAi = async (
 
   const organizations = baseline.organizations.map((item) => ({ ...item }));
   (resume.organizations ?? []).forEach((src, i) => {
+    if (
+      src.organization.trim() &&
+      !/^(?:pt|cv|yayasan|kementerian|dinas|universitas|institut|politeknik)\b/i.test(src.organization.trim())
+    ) {
+      metaTasks.push({
+        source: src.organization,
+        fallback: organizations[i].organization,
+        apply: (val) => {
+          organizations[i].organization = val;
+        }
+      });
+    }
     if (src.role.trim()) {
       metaTasks.push({
         source: src.role,
@@ -521,8 +539,20 @@ export const translateProfileWithLocalAi = async (
 
   const skills = {
     ...baseline.skills,
+    softSkills: [...(baseline.skills.softSkills ?? [])],
     groups: (baseline.skills.groups ?? []).map((g) => ({ ...g }))
   };
+  (resume.skills.softSkills ?? []).forEach((soft, i) => {
+    if (soft.trim()) {
+      metaTasks.push({
+        source: soft,
+        fallback: skills.softSkills[i] ?? soft,
+        apply: (val) => {
+          skills.softSkills[i] = val;
+        }
+      });
+    }
+  });
   (resume.skills.groups ?? []).forEach((srcGrp, i) => {
     if (srcGrp.category.trim() && skills.groups[i]) {
       metaTasks.push({
@@ -598,5 +628,174 @@ export const translateProfileWithLocalAi = async (
     organizations,
     certificationItems,
     skills
+  };
+};
+
+const condenseIndexedChunk = async (
+  config: ActiveLocalAiConfig,
+  sources: string[],
+  fallbacks: string[],
+  lang: "id" | "en",
+  reductionPercent: number
+): Promise<string[]> => {
+  const nonEmptyIndices: number[] = [];
+  sources.forEach((b, idx) => {
+    if (b.trim().length > 65) nonEmptyIndices.push(idx);
+  });
+  if (!nonEmptyIndices.length) return fallbacks;
+
+  const compactMode = isGetQueryConfig(config);
+  const langLabel = lang === "en" ? "English" : "Bahasa Indonesia";
+  const result = [...fallbacks];
+  const CHUNK_SIZE = compactMode ? 3 : 8;
+
+  for (let start = 0; start < nonEmptyIndices.length; start += CHUNK_SIZE) {
+    const slice = nonEmptyIndices.slice(start, start + CHUNK_SIZE);
+    const numberedInput = slice
+      .map((idx, pos) => `[${pos}] ${sources[idx].replace(/\s*\r?\n\s*/g, " ").trim()}`)
+      .join("\n");
+
+    try {
+      const raw = await runLocalChatCompletion(
+        config,
+        [
+          {
+            role: "system",
+            content: compactMode
+              ? `Condense each [n] CV bullet by ~${reductionPercent}% in the SAME language (${langLabel}) so it fits 1 crisp line. Keep all numbers, metrics, and tech names exact. Never invent metrics. Return ONLY [n] lines.`
+              : `You are an expert ATS Resume Editor. Condense each [n] CV bullet point by ~${reductionPercent}% into 1 crisp, high-impact ATS line (Action + Tool + Metric) in the SAME language as its input (${langLabel}). STRICT RULES: Keep ALL numbers, percentages, metrics, and tech stack names exact. NEVER invent facts. Keep exact [0], [1], ... prefixes on separate lines and return ONLY the numbered lines.`
+          },
+          { role: "user", content: numberedInput }
+        ],
+        { temperature: 0.15, maxTokens: Math.min(850, 110 * slice.length) }
+      );
+
+      const parsedMap = new Map<number, string>();
+      for (const line of stripThinkingAndFences(raw).split(/\r?\n/)) {
+        const m = line.trim().match(/^\[(\d+)\]\s*(.+)$/);
+        if (m) {
+          parsedMap.set(Number(m[1]), stripInlineLabelAndFormatting(m[2]));
+        }
+      }
+
+      if (parsedMap.size >= Math.ceil(slice.length / 2)) {
+        slice.forEach((origIdx, pos) => {
+          const candidate = parsedMap.get(pos);
+          if (candidate) {
+            const accepted = safeAcceptCondensedText(sources[origIdx], candidate);
+            if (accepted.length < sources[origIdx].trim().length) {
+              result[origIdx] = accepted;
+            }
+          }
+        });
+      }
+    } catch {
+      // Gunakan fallback deterministik jika chunk gagal
+    }
+  }
+
+  return result;
+};
+
+/**
+ * Meringkas narasi CV (ringkasan & poin pengalaman/proyek/organisasi) memakai model AI lokal/aktif
+ * agar muat pada target halaman A4 tanpa menghilangkan angka terukur maupun alat kerja.
+ */
+export const condenseProfileWithLocalAi = async (
+  config: ActiveLocalAiConfig,
+  resume: ResumeProfile,
+  options: {
+    targetPages: CondenseTargetPages;
+    targetReductionRatio: number;
+    lang: "id" | "en";
+    jobTitle?: string;
+  },
+  onProgress?: (statusText: string) => void
+): Promise<{ profile: ResumeProfile; changedFieldsCount: number }> => {
+  const { profile: baseline } = condenseProfileDeterministic(resume, options);
+  const reductionPercent = Math.round(Math.min(50, Math.max(18, options.targetReductionRatio * 100)));
+  const langLabel = options.lang === "en" ? "English" : "Bahasa Indonesia";
+
+  let summary = baseline.summary;
+  if (resume.summary.trim().length > 140) {
+    onProgress?.("Meringkas ringkasan profil...");
+    try {
+      const rawSummary = await runLocalChatCompletion(
+        config,
+        [
+          {
+            role: "system",
+            content: `Condense this CV summary by ~${reductionPercent}% (around 2 concise sentences, max ~45 words) in the SAME language (${langLabel}). Preserve all degrees, GPA, years, and core tools. NEVER invent numbers or skills. Return ONLY the condensed paragraph.`
+          },
+          { role: "user", content: resume.summary.trim() }
+        ],
+        { temperature: 0.15, maxTokens: 180 }
+      );
+      const cleaned = cleanAiParagraphOutput(rawSummary);
+      const accepted = safeAcceptCondensedText(resume.summary, cleaned);
+      if (accepted.length < resume.summary.trim().length) {
+        summary = accepted;
+      }
+    } catch {
+      summary = baseline.summary;
+    }
+  }
+
+  const workExperience = baseline.workExperience.map((item) => ({ ...item }));
+  for (let i = 0; i < (resume.workExperience ?? []).length; i += 1) {
+    const src = resume.workExperience[i];
+    const base = workExperience[i];
+    onProgress?.(`Meringkas pengalaman kerja ${i + 1}/${resume.workExperience.length}...`);
+    const condensedBullets = await condenseIndexedChunk(
+      config,
+      src.bulletPoints ?? [],
+      base.bulletPoints ?? [],
+      options.lang,
+      reductionPercent
+    );
+    workExperience[i] = { ...base, bulletPoints: condensedBullets };
+  }
+
+  const projects = baseline.projects.map((item) => ({ ...item }));
+  for (let i = 0; i < (resume.projects ?? []).length; i += 1) {
+    const src = resume.projects[i];
+    const base = projects[i];
+    onProgress?.(`Meringkas proyek ${i + 1}/${resume.projects.length}...`);
+    const condensedBullets = await condenseIndexedChunk(
+      config,
+      src.bulletPoints ?? [],
+      base.bulletPoints ?? [],
+      options.lang,
+      reductionPercent
+    );
+    projects[i] = { ...base, bulletPoints: condensedBullets };
+  }
+
+  const organizations = baseline.organizations.map((item) => ({ ...item }));
+  for (let i = 0; i < (resume.organizations ?? []).length; i += 1) {
+    const src = resume.organizations[i];
+    const base = organizations[i];
+    onProgress?.(`Meringkas organisasi ${i + 1}/${resume.organizations.length}...`);
+    const condensedBullets = await condenseIndexedChunk(
+      config,
+      src.bulletPoints ?? [],
+      base.bulletPoints ?? [],
+      options.lang,
+      reductionPercent
+    );
+    organizations[i] = { ...base, bulletPoints: condensedBullets };
+  }
+
+  const nextProfile: ResumeProfile = {
+    ...baseline,
+    summary,
+    workExperience,
+    projects,
+    organizations
+  };
+
+  return {
+    profile: nextProfile,
+    changedFieldsCount: countChangedProseFields(resume, nextProfile)
   };
 };

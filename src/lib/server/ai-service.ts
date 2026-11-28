@@ -13,10 +13,18 @@ import {
   toLegacyExtractedKeywords
 } from "@/lib/analyzer";
 import { ADMIN_RULES } from "@/lib/ats/taxonomy";
+import {
+  condenseProfileDeterministic,
+  countChangedProseFields,
+  safeAcceptCondensedText,
+  type CondenseTargetPages
+} from "@/lib/ats/condenser";
 import { translateProfileDeterministic } from "@/lib/ats/translator";
+import { translateResumeWithNeuralApi, type NeuralTranslateProvider } from "@/lib/server/translator-api";
 import { unique } from "@/lib/text";
 
 export type AnalysisProvider = "gemini" | "openrouter" | "deterministic";
+export type TranslationProvider = AnalysisProvider | NeuralTranslateProvider;
 
 export type AiAnalysisResult = {
   enrichedJob: JobTarget;
@@ -310,13 +318,13 @@ ${bullet}
 
 export type AiTranslateResult = {
   profile: ResumeProfile;
-  provider: AnalysisProvider;
+  provider: TranslationProvider;
 };
 
 /**
- * Menerjemahkan konten CV ke bahasa Inggris berstandar industri ATS (tanpa PII).
- * Jika API key AI tersedia, memoles terjemahan JSON dengan aturan anti-halusinasi;
- * jika tidak, langsung menggunakan translator deterministik lokal.
+ * Menerjemahkan konten CV ke bahasa target berstandar industri ATS (tanpa PII).
+ * Urutan prioritas: Gemini / OpenRouter (jika key server tersedia) -> Neural Translate API (DeepL / LibreTranslate / MyMemory)
+ * -> kamus deterministik lokal sebagai cadangan terakhir.
  */
 export const translateResumeWithAi = async (
   resume: ResumeProfile,
@@ -360,6 +368,8 @@ export const translateResumeWithAi = async (
         id: item.id,
         organization: item.organization,
         role: item.role,
+        startDate: item.startDate ?? "",
+        endDate: item.endDate ?? "",
         period: item.period,
         bulletPoints: item.bulletPoints
       })),
@@ -373,8 +383,8 @@ export const translateResumeWithAi = async (
 
     const langDirective =
       targetLang === "en"
-        ? `Task: Translate all resume content below into crisp, natural, ATS-industry standard English.\n3. Start bullets with strong past/present ATS action verbs (Developed, Built, Managed, Coordinated, Configured, Analyzed, etc.).\n4. Use standard English academic/industry terms (e.g. Informatics Engineering, Undergraduate Thesis Project, Bachelor's Degree, Present).`
-        : `Task: Translate all English resume content below into crisp, formal, ATS-industry standard Indonesian (Bahasa Indonesia baku).\n3. Start bullets with strong Indonesian active verbs (Merancang, Mengembangkan, Membangun, Mengelola, Mengkoordinasikan, Mengoptimalkan, etc.).\n4. Use standard Indonesian academic/industry terms (e.g. S1 Informatika, Proyek Tugas Akhir, Sekarang) while keeping programming/tool names unchanged.`;
+        ? `Task: Translate all resume content below (whether Indonesian, English, or mixed) into crisp, natural, ATS-industry standard English.\n3. Start bullets with strong past/present ATS action verbs (Developed, Built, Managed, Coordinated, Configured, Analyzed, etc.).\n4. Use standard English academic/industry terms (e.g. Informatics Engineering, Undergraduate Thesis Project, Bachelor's Degree, Present).`
+        : `Task: Translate all resume content below (whether English, Indonesian, or mixed) into crisp, formal, ATS-industry standard Indonesian (Bahasa Indonesia baku).\n3. Start bullets with strong Indonesian active verbs (Merancang, Mengembangkan, Membangun, Mengelola, Mengkoordinasikan, Mengoptimalkan, etc.).\n4. Use standard Indonesian academic/industry terms (e.g. S1 Informatika, Proyek Tugas Akhir, Sekarang) while keeping programming/tool names unchanged.`;
 
     const prompt = `You are an expert ATS Resume Writer & Bilingual Career Translator.
 ${langDirective}
@@ -454,6 +464,8 @@ ${JSON.stringify(payloadToTranslate)}`;
             ...o,
             organization: typeof inc.organization === "string" ? inc.organization : o.organization,
             role: typeof inc.role === "string" ? inc.role : o.role,
+            startDate: typeof inc.startDate === "string" ? inc.startDate : o.startDate,
+            endDate: typeof inc.endDate === "string" ? inc.endDate : o.endDate,
             period: typeof inc.period === "string" ? inc.period : o.period,
             bulletPoints: Array.isArray(inc.bulletPoints)
               ? inc.bulletPoints.map((b, i) => (typeof b === "string" ? b : o.bulletPoints[i] ?? ""))
@@ -477,10 +489,137 @@ ${JSON.stringify(payloadToTranslate)}`;
 
         return { profile: merged, provider };
       } catch {
-        // Fall through to deterministic translator
+        // Lanjut ke Neural Translate API
       }
     }
   }
 
+  const neuralResult = await translateResumeWithNeuralApi(resume, targetLang);
+  if (neuralResult) {
+    return neuralResult;
+  }
+
   return { profile: baseline, provider: "deterministic" };
+};
+
+export type AiCondenseResult = {
+  profile: ResumeProfile;
+  provider: AnalysisProvider;
+  changedFieldsCount: number;
+};
+
+/**
+ * Meringkas narasi CV agar muat pada target halaman A4 (1 atau 2 halaman) tanpa mengarang fakta atau menghapus angka.
+ */
+export const condenseResumeWithAi = async (
+  resume: ResumeProfile,
+  options: {
+    targetPages: CondenseTargetPages;
+    targetReductionRatio: number;
+    lang: "id" | "en";
+    jobTitle?: string;
+  }
+): Promise<AiCondenseResult> => {
+  const { profile: baseline } = condenseProfileDeterministic(resume, options);
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  const openRouterKey = process.env.OPENROUTER_API_KEY?.trim();
+  const reductionPercent = Math.round(Math.min(50, Math.max(18, options.targetReductionRatio * 100)));
+
+  if (geminiKey || openRouterKey) {
+    const payload = {
+      summary: resume.summary ?? "",
+      workExperience: (resume.workExperience ?? []).map((item) => ({
+        id: item.id,
+        bulletPoints: item.bulletPoints
+      })),
+      projects: (resume.projects ?? []).map((item) => ({
+        id: item.id,
+        bulletPoints: item.bulletPoints
+      })),
+      organizations: (resume.organizations ?? []).map((item) => ({
+        id: item.id,
+        bulletPoints: item.bulletPoints
+      }))
+    };
+
+    const langLabel = options.lang === "en" ? "English" : "Indonesian";
+    const prompt = `You are an expert ATS Resume Editor helping a candidate fit their CV cleanly onto ${options.targetPages} A4 page(s).
+Task: Condense the summary and bullet points below by roughly ${reductionPercent}% so every bullet becomes 1 crisp, high-impact ATS line (Action + Tool + Metric).
+
+STRICT GUARDRAILS:
+1. Keep the EXACT same language for each entry (${langLabel}, or matching the original sentence).
+2. NEVER invent numbers, percentages, metrics, tools, or claims. Keep ALL existing numbers and tech stack names intact.
+3. Keep exact array lengths and "id" values matching the input JSON.
+4. Return ONLY valid JSON with the exact same keys as input:
+${JSON.stringify(payload)}`;
+
+    let aiRawJson: string | null = null;
+    let provider: AnalysisProvider = "deterministic";
+
+    if (geminiKey) {
+      aiRawJson = await callGemini(prompt, geminiKey);
+      if (aiRawJson) provider = "gemini";
+    }
+    if (!aiRawJson && openRouterKey) {
+      aiRawJson = await callOpenRouter(prompt, openRouterKey);
+      if (aiRawJson) provider = "openrouter";
+    }
+
+    if (aiRawJson) {
+      try {
+        const parsed = JSON.parse(aiRawJson);
+        const mergeBullets = <T extends { id: string; bulletPoints: string[] }>(
+          origItems: T[],
+          baseItems: T[],
+          incoming: unknown
+        ): T[] => {
+          if (!Array.isArray(incoming)) return baseItems;
+          return origItems.map((orig, idx) => {
+            const base = baseItems[idx] ?? orig;
+            const match =
+              incoming.find((x) => x && typeof x === "object" && (x as { id?: string }).id === orig.id) ??
+              incoming[idx];
+            if (!match || typeof match !== "object") return base;
+            const incBullets = (match as { bulletPoints?: unknown }).bulletPoints;
+            if (!Array.isArray(incBullets)) return base;
+            return {
+              ...orig,
+              bulletPoints: (orig.bulletPoints ?? []).map((origBullet, bIdx) => {
+                const candidate = typeof incBullets[bIdx] === "string" ? incBullets[bIdx] : "";
+                const accepted = safeAcceptCondensedText(origBullet, candidate);
+                return accepted.length < origBullet.trim().length ? accepted : (base.bulletPoints[bIdx] ?? origBullet);
+              })
+            };
+          });
+        };
+
+        const rawSummary = typeof parsed.summary === "string" ? parsed.summary : "";
+        const acceptedSummary = safeAcceptCondensedText(resume.summary ?? "", rawSummary);
+        const finalSummary =
+          acceptedSummary.length < (resume.summary ?? "").trim().length ? acceptedSummary : baseline.summary;
+
+        const merged: ResumeProfile = {
+          ...baseline,
+          summary: finalSummary,
+          workExperience: mergeBullets(resume.workExperience ?? [], baseline.workExperience, parsed.workExperience),
+          projects: mergeBullets(resume.projects ?? [], baseline.projects, parsed.projects),
+          organizations: mergeBullets(resume.organizations ?? [], baseline.organizations, parsed.organizations)
+        };
+
+        return {
+          profile: merged,
+          provider,
+          changedFieldsCount: countChangedProseFields(resume, merged)
+        };
+      } catch {
+        // Fallback ke condenser deterministik lokal
+      }
+    }
+  }
+
+  return {
+    profile: baseline,
+    provider: "deterministic",
+    changedFieldsCount: countChangedProseFields(resume, baseline)
+  };
 };
