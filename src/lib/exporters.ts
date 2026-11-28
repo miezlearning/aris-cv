@@ -39,6 +39,8 @@ type PdfMetrics = {
   alignHeader: "center" | "left";
   headerDivider: boolean;
   twoTierEntry: boolean;
+  accentColor: string;
+  doubleSectionRule: boolean;
 };
 
 const PDF_TEMPLATE_METRICS: Record<CvTemplate, PdfMetrics> = {
@@ -61,7 +63,9 @@ const PDF_TEMPLATE_METRICS: Record<CvTemplate, PdfMetrics> = {
     bulletBottom: 1.2,
     alignHeader: "center",
     headerDivider: false,
-    twoTierEntry: false
+    twoTierEntry: false,
+    accentColor: "#000000",
+    doubleSectionRule: false
   },
   classic_editorial: {
     padV: 38,
@@ -82,7 +86,9 @@ const PDF_TEMPLATE_METRICS: Record<CvTemplate, PdfMetrics> = {
     bulletBottom: 2,
     alignHeader: "center",
     headerDivider: false,
-    twoTierEntry: false
+    twoTierEntry: false,
+    accentColor: "#000000",
+    doubleSectionRule: false
   },
   executive_left: {
     padV: 42,
@@ -103,8 +109,53 @@ const PDF_TEMPLATE_METRICS: Record<CvTemplate, PdfMetrics> = {
     bulletBottom: 2.2,
     alignHeader: "left",
     headerDivider: true,
-    twoTierEntry: true
+    twoTierEntry: true,
+    accentColor: "#000000",
+    doubleSectionRule: false
+  },
+  modern_corporate: {
+    padV: 36,
+    padH: 42,
+    fontFamily: DOC_STYLE.pdfFont,
+    bodySize: 9.5,
+    lineHeight: 1.32,
+    nameSize: 18,
+    headlineSize: 10.5,
+    contactSize: 8.8,
+    headingSize: 10,
+    entrySize: 9.5,
+    metaSize: 9,
+    noteSize: 9,
+    sectionTop: 8,
+    headingBottom: 4,
+    entryTop: 4,
+    bulletBottom: 2,
+    alignHeader: "left",
+    headerDivider: false,
+    twoTierEntry: false,
+    accentColor: "#1D5BA6",
+    doubleSectionRule: true
   }
+};
+
+const parseDataUrlImage = (dataUrl?: string): { data: Uint8Array; type: "jpg" | "png" } | null => {
+  const clean = (dataUrl ?? "").trim();
+  const match = clean.match(/^data:image\/(png|jpe?g|webp);base64,([A-Za-z0-9+/=]+)$/i);
+  if (!match) return null;
+  const rawFormat = match[1].toLowerCase();
+  const type: "jpg" | "png" = rawFormat === "png" ? "png" : "jpg";
+  const base64 = match[2];
+
+  if (typeof atob === "function") {
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return { data: bytes, type };
+  }
+
+  return { data: new Uint8Array(Buffer.from(base64, "base64")), type };
 };
 
 /**
@@ -154,9 +205,11 @@ export const buildPdfDocument = async (
   options?: ResumeBuildOptions
 ): Promise<ReactElement> => {
   const React = await import("react");
-  const { Document, Page, Text, View, StyleSheet } = await import("@react-pdf/renderer");
+  const { Document, Image, Page, Text, View, StyleSheet } = await import("@react-pdf/renderer");
   const document = buildResumeDocument(resume, lang, options);
   const m = PDF_TEMPLATE_METRICS[document.template];
+  const hasPhoto = Boolean(document.photoDataUrl);
+  const headerAlign: "left" | "center" = hasPhoto ? "left" : m.alignHeader;
 
   const el = (type: unknown, props: Record<string, unknown> | null, ...children: ReactNode[]) =>
     React.createElement(type as never, props as never, ...children);
@@ -173,7 +226,7 @@ export const buildPdfDocument = async (
       lineHeight: m.lineHeight
     },
     header: {
-      textAlign: m.alignHeader,
+      textAlign: headerAlign,
       marginBottom: m.headerDivider ? 8 : m.padV <= 30 ? 5 : 8,
       ...(m.headerDivider
         ? {
@@ -183,26 +236,51 @@ export const buildPdfDocument = async (
           }
         : {})
     },
+    headerWithPhoto: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "flex-start",
+      marginBottom: m.headerDivider ? 8 : m.padV <= 30 ? 5 : 8,
+      ...(m.headerDivider
+        ? {
+            borderBottomWidth: 1.1,
+            borderBottomColor: "#000000",
+            paddingBottom: 6
+          }
+        : {})
+    },
+    headerTextCol: {
+      flex: 1,
+      paddingRight: 14,
+      textAlign: "left"
+    },
+    photoBox: {
+      width: 66,
+      height: 88,
+      objectFit: "cover",
+      borderWidth: 0.6,
+      borderColor: "#CCCCCC"
+    },
     name: {
       fontSize: m.nameSize,
       lineHeight: 1.22,
       fontWeight: 700,
-      textAlign: m.alignHeader,
-      color: "#000000",
+      textAlign: headerAlign,
+      color: m.accentColor,
       marginBottom: m.padV <= 30 ? 3 : 4
     },
     headline: {
       fontSize: m.headlineSize,
       lineHeight: 1.28,
       fontWeight: 700,
-      textAlign: m.alignHeader,
+      textAlign: headerAlign,
       color: "#000000",
       marginBottom: m.padV <= 30 ? 2.5 : 3.5
     },
     contact: {
       fontSize: m.contactSize,
       lineHeight: 1.3,
-      textAlign: m.alignHeader,
+      textAlign: headerAlign,
       color: "#222222",
       marginBottom: 1.5
     },
@@ -211,8 +289,15 @@ export const buildPdfDocument = async (
     },
     headingRow: {
       borderBottomWidth: 0.8,
-      borderBottomColor: "#000000",
+      borderBottomColor: m.accentColor,
       paddingBottom: 2,
+      ...(m.doubleSectionRule
+        ? {
+            borderTopWidth: 0.8,
+            borderTopColor: m.accentColor,
+            paddingTop: 2.5
+          }
+        : {}),
       marginBottom: m.headingBottom
     },
     heading: {
@@ -221,7 +306,7 @@ export const buildPdfDocument = async (
       fontWeight: 700,
       letterSpacing: 0.35,
       textTransform: "uppercase",
-      color: "#000000"
+      color: m.accentColor
     },
     entryRow: {
       flexDirection: "row",
@@ -308,12 +393,24 @@ export const buildPdfDocument = async (
 
   const children: ReactElement[] = [];
 
-  if (document.name || document.headline || document.contact) {
+  if (document.name || document.headline || document.contact || hasPhoto) {
     const headerBlocks: ReactElement[] = [];
     if (document.name) headerBlocks.push(el(Text, { key: "name", style: styles.name }, document.name));
     if (document.headline) headerBlocks.push(el(Text, { key: "headline", style: styles.headline }, document.headline));
     if (document.contact) headerBlocks.push(el(Text, { key: "contact", style: styles.contact }, document.contact));
-    children.push(el(View, { key: "header", style: styles.header }, ...headerBlocks));
+
+    if (hasPhoto) {
+      children.push(
+        el(
+          View,
+          { key: "header", style: styles.headerWithPhoto },
+          el(View, { style: styles.headerTextCol }, ...headerBlocks),
+          el(Image, { src: document.photoDataUrl, style: styles.photoBox })
+        )
+      );
+    } else {
+      children.push(el(View, { key: "header", style: styles.header }, ...headerBlocks));
+    }
   }
 
   document.sections.forEach((section, sectionIndex) => {
@@ -445,18 +542,36 @@ export const buildDocxDocument = async (
   lang: "id" | "en" = "id",
   options?: ResumeBuildOptions
 ) => {
-  const { AlignmentType, BorderStyle, Document, HeadingLevel, Paragraph, Tab, TabStopType, TextRun } = await import(
-    "docx"
-  );
+  const {
+    AlignmentType,
+    BorderStyle,
+    Document,
+    HeadingLevel,
+    HorizontalPositionAlign,
+    HorizontalPositionRelativeFrom,
+    ImageRun,
+    Paragraph,
+    Tab,
+    TabStopType,
+    TextRun,
+    TextWrappingSide,
+    TextWrappingType,
+    VerticalPositionAlign,
+    VerticalPositionRelativeFrom
+  } = await import("docx");
   const document = buildResumeDocument(resume, lang, options);
   const template = document.template;
   const isCompact = template === "compact_centered";
   const isExecutive = template === "executive_left";
+  const isCorporate = template === "modern_corporate";
+  const parsedPhoto = parseDataUrlImage(document.photoDataUrl);
+  const hasPhoto = Boolean(parsedPhoto);
 
   const margin = Math.round((isCompact ? 0.44 : isExecutive ? 0.62 : 0.58) * 1440);
   const contentWidth = 11906 - margin * 2;
   const font = isExecutive ? DOC_STYLE.docxSerifFont : DOC_STYLE.docxFont;
-  const alignment = isExecutive ? AlignmentType.LEFT : AlignmentType.CENTER;
+  const alignment = isExecutive || isCorporate || hasPhoto ? AlignmentType.LEFT : AlignmentType.CENTER;
+  const accentHex = isCorporate ? "1D5BA6" : "000000";
 
   const nameSz = isCompact ? 34 : isExecutive ? 38 : 36;
   const headlineSz = isCompact ? 18 : 21;
@@ -466,13 +581,48 @@ export const buildDocxDocument = async (
   const bodySz = isCompact ? 17 : 19;
   const noteSz = isCompact ? 17 : 18;
 
+  const photoImageRun = parsedPhoto
+    ? new ImageRun({
+        data: parsedPhoto.data,
+        type: parsedPhoto.type,
+        transformation: { width: 78, height: 104 },
+        altText: {
+          name: "Pas Foto CV",
+          title: "Pas Foto Profil",
+          description: document.name ? `Pas foto ${document.name}` : "Pas foto profil"
+        },
+        floating: {
+          horizontalPosition: {
+            relative: HorizontalPositionRelativeFrom.MARGIN,
+            align: HorizontalPositionAlign.RIGHT
+          },
+          verticalPosition: {
+            relative: VerticalPositionRelativeFrom.MARGIN,
+            align: VerticalPositionAlign.TOP
+          },
+          wrap: {
+            type: TextWrappingType.SQUARE,
+            side: TextWrappingSide.LEFT
+          },
+          margins: {
+            left: 160000,
+            bottom: 90000
+          }
+        }
+      })
+    : null;
+
+  let photoAttached = false;
   const body: InstanceType<typeof Paragraph>[] = [];
 
   if (document.name) {
     body.push(
       new Paragraph({
         alignment,
-        children: [new TextRun({ text: document.name, bold: true, size: nameSz, font })],
+        children: [
+          new TextRun({ text: document.name, bold: true, size: nameSz, font, color: accentHex }),
+          ...(photoImageRun && !photoAttached ? ((photoAttached = true), [photoImageRun]) : [])
+        ],
         spacing: { after: isCompact ? 25 : 40 }
       })
     );
@@ -482,7 +632,10 @@ export const buildDocxDocument = async (
     body.push(
       new Paragraph({
         alignment,
-        children: [new TextRun({ text: document.headline, bold: true, size: headlineSz, font })],
+        children: [
+          new TextRun({ text: document.headline, bold: true, size: headlineSz, font }),
+          ...(photoImageRun && !photoAttached ? ((photoAttached = true), [photoImageRun]) : [])
+        ],
         spacing: { after: isCompact ? 25 : 35 }
       })
     );
@@ -492,11 +645,23 @@ export const buildDocxDocument = async (
     body.push(
       new Paragraph({
         alignment,
-        children: [new TextRun({ text: document.contact, size: contactSz, font, color: "222222" })],
+        children: [
+          new TextRun({ text: document.contact, size: contactSz, font, color: "222222" }),
+          ...(photoImageRun && !photoAttached ? ((photoAttached = true), [photoImageRun]) : [])
+        ],
         ...(isExecutive
           ? { border: { bottom: { color: "000000", space: 4, style: BorderStyle.SINGLE, size: 10 } } }
           : {}),
         spacing: { after: isCompact ? 80 : 140 }
+      })
+    );
+  } else if (photoImageRun && !photoAttached) {
+    photoAttached = true;
+    body.push(
+      new Paragraph({
+        alignment,
+        children: [photoImageRun],
+        spacing: { after: 60 }
       })
     );
   }
@@ -506,7 +671,10 @@ export const buildDocxDocument = async (
       new Paragraph({
         text: section.heading.toUpperCase(),
         heading: HeadingLevel.HEADING_1,
-        border: { bottom: { color: "000000", space: 2, style: BorderStyle.SINGLE, size: 6 } },
+        border: {
+          ...(isCorporate ? { top: { color: accentHex, space: 2, style: BorderStyle.SINGLE, size: 6 } } : {}),
+          bottom: { color: accentHex, space: 2, style: BorderStyle.SINGLE, size: 6 }
+        },
         spacing: { before: isCompact ? 110 : 160, after: isCompact ? 45 : 70 }
       })
     );
@@ -662,7 +830,7 @@ export const buildDocxDocument = async (
             font,
             size: headingSz,
             bold: true,
-            color: "000000",
+            color: accentHex,
             allCaps: true,
             characterSpacing: 6
           },
@@ -713,4 +881,93 @@ export const exportTextFallback = (
 ) => {
   const blob = new Blob([buildPlainTextResume(resume, lang, options)], { type: "text/plain;charset=utf-8" });
   downloadBlob(blob, `${buildAtsFileName(resume, lang, options?.targetJobTitle)}.txt`);
+};
+
+export type ExportImageOptions = ExportFileOptions & {
+  format?: "png" | "jpeg";
+  scale?: number;
+};
+
+/**
+ * Merender setiap halaman CV A4 menjadi berkas gambar PNG atau JPG beresolusi tinggi
+ * langsung di browser agar mudah dikirim melalui chat maupun lampiran cepat.
+ */
+export const exportImage = async (
+  resume: ResumeProfile,
+  lang: "id" | "en" = "id",
+  options?: ExportImageOptions
+): Promise<{ pageCount: number; fileNames: string[] }> => {
+  if (typeof window === "undefined") {
+    throw new Error("Ekspor gambar hanya tersedia di browser.");
+  }
+
+  const format = options?.format === "jpeg" ? "jpeg" : "png";
+  const ext = format === "jpeg" ? "jpg" : "png";
+  const mimeType = format === "jpeg" ? "image/jpeg" : "image/png";
+  const scale = options?.scale ?? 2.5;
+  const baseName = buildAtsFileName(resume, lang, options?.targetJobTitle);
+
+  const { pdf } = await import("@react-pdf/renderer");
+  const documentNode = await buildPdfDocument(resume, lang, options);
+  const pdfBlob = await pdf(documentNode as Parameters<typeof pdf>[0]).toBlob();
+  const pdfBytes = new Uint8Array(await pdfBlob.arrayBuffer());
+
+  const pdfjs = await import("pdfjs-dist");
+  pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
+
+  const loadingTask = pdfjs.getDocument({ data: pdfBytes });
+  let pdfDoc: Awaited<typeof loadingTask.promise> | null = null;
+  const fileNames: string[] = [];
+
+  try {
+    pdfDoc = await loadingTask.promise;
+    const totalPages = pdfDoc.numPages;
+
+    for (let pageNum = 1; pageNum <= totalPages; pageNum += 1) {
+      const page = await pdfDoc.getPage(pageNum);
+      const viewport = page.getViewport({ scale });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(viewport.width));
+      canvas.height = Math.max(1, Math.round(viewport.height));
+
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        throw new Error("Browser tidak mendukung rendering kanvas untuk ekspor gambar.");
+      }
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      await page.render({
+        canvas,
+        viewport,
+        background: "#ffffff"
+      }).promise;
+
+      const imageBlob = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob(
+          (blob) => {
+            if (blob) resolve(blob);
+            else reject(new Error("Gagal mengonversi halaman CV menjadi gambar."));
+          },
+          mimeType,
+          format === "jpeg" ? 0.94 : undefined
+        );
+      });
+
+      const fileName = totalPages > 1 ? `${baseName}_Hal${pageNum}.${ext}` : `${baseName}.${ext}`;
+      downloadBlob(imageBlob, fileName);
+      fileNames.push(fileName);
+
+      if (pageNum < totalPages) {
+        await new Promise((r) => window.setTimeout(r, 250));
+      }
+    }
+
+    return { pageCount: totalPages, fileNames };
+  } finally {
+    if (pdfDoc) {
+      await pdfDoc.cleanup();
+    }
+    await loadingTask.destroy();
+  }
 };

@@ -47,6 +47,7 @@ export type ResumeDocument = {
   headline: string;
   /** Kontak digabung satu baris dengan pemisah pipa (|). */
   contact: string;
+  photoDataUrl: string;
   sections: ResumeSection[];
   isEmpty: boolean;
 };
@@ -552,12 +553,18 @@ export const buildResumeDocument = (
     cleanPortfolio
   ]).join(" | ");
 
+  const photoDataUrl =
+    effectiveResume.contact?.showPhoto && effectiveResume.contact?.photoDataUrl
+      ? effectiveResume.contact.photoDataUrl
+      : "";
+
   return {
     language,
     template,
     name,
     headline,
     contact,
+    photoDataUrl,
     sections,
     isEmpty: !name && !headline && !contact && !sections.length
   };
@@ -574,10 +581,11 @@ export type A4PageEstimate = {
 export const estimateA4Pages = (doc: ResumeDocument): A4PageEstimate => {
   const isCompact = doc.template === "compact_centered";
   const isExecutive = doc.template === "executive_left";
-  const charsPerLine = isCompact ? 112 : isExecutive ? 90 : 94;
+  const isCorporate = doc.template === "modern_corporate";
+  const charsPerLine = isCompact ? 112 : isExecutive ? 90 : isCorporate ? 92 : 94;
   const headingWeight = isCompact ? 1.5 : isExecutive ? 2.2 : 2.1;
-  const entryHeaderWeight = isCompact ? 1.25 : isExecutive ? 2.2 : 1.5;
-  const linesPerPage = isCompact ? 70 : isExecutive ? 50 : 54;
+  const entryHeaderWeight = isCompact ? 1.25 : isExecutive ? 2.2 : isCorporate ? 1.6 : 1.5;
+  const linesPerPage = isCompact ? 70 : isExecutive ? 50 : isCorporate ? 52 : 54;
 
   if (doc.isEmpty) {
     return {
@@ -593,6 +601,7 @@ export const estimateA4Pages = (doc: ResumeDocument): A4PageEstimate => {
   if (doc.name) lines += isCompact ? 1.7 : 2;
   if (doc.headline) lines += 1;
   if (doc.contact) lines += Math.max(1, Math.ceil(doc.contact.length / (charsPerLine + 4)));
+  if (doc.photoDataUrl) lines += 1.5;
 
   for (const section of doc.sections) {
     lines += headingWeight;
